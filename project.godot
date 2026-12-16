@@ -41,3 +41,4 @@ file_logging/max_log_files=6
 Settings="*res://scripts/settings.gd"
 Net="*res://scripts/network.gd"
 Reporter="*res://scripts/crash_reporter.gd"
+Progress="*res://scripts/progress.gd"
