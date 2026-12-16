@@ -398,6 +398,12 @@ func _begin_round(d: Dictionary) -> void:
 
 	if OS.get_cmdline_user_args().has("vitrine"):
 		_vitrine()
+	if OS.get_cmdline_user_args().has("ceinture"):
+		for i in 8:
+			get_tree().create_timer(2.0 + i * 1.6).timeout.connect(func():
+				player.add_beer()
+				if i >= 3:
+					player.head.rotation.x = -1.05)
 
 	gs = GS.PLAYING
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED

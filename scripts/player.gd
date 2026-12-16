@@ -40,6 +40,11 @@ var ghost := false
 var inf_stamina := false
 var noise_mult := 1.0
 var hand: Node3D
+## Ceinture à bières autour de la taille (visible en regardant vers le bas)
+var belt: Node3D
+var _belt_slots: Array[Node3D] = []
+var _stash_arm: Node3D
+var _stash_tw: Tween
 var _bob_t := 0.0
 var _eye_h := STAND_EYE
 var _arm_l: Node3D
@@ -92,6 +97,8 @@ func _ready() -> void:
 
 	_arm_l = _make_arm(-1.0)
 	_arm_r = _make_arm(1.0)
+	_build_belt()
+	_stash_arm = _make_arm(1.0)
 
 
 func _make_arm(side: float) -> Node3D:
@@ -216,6 +223,9 @@ func _physics_process(delta: float) -> void:
 	var amp := minf(hspeed / WALK_SPEED, 1.6)
 	head.position.y = _eye_h + sin(_bob_t * 2.0) * 0.035 * amp
 	head.position.x = cos(_bob_t) * 0.025 * amp
+	if belt:
+		belt.position.y = _eye_h - 0.64 + sin(_bob_t * 2.0) * 0.012 * amp
+		belt.visible = hidden_in == null
 
 	_update_search(delta)
 	_update_arms(delta)
@@ -309,6 +319,7 @@ func get_prompt_text() -> String:
 # ---------------------------------------------------------------- cachette
 
 func enter_hide(spot: HidingSpot) -> void:
+	finish_stash()
 	hidden_in = spot
 	_hide_cooldown = 0.6
 	search_progress = 0.0
@@ -405,6 +416,7 @@ func get_head_position() -> Vector3:
 
 
 func sit_on_couch(pos: Vector3) -> void:
+	finish_stash()
 	sitting = true
 	enabled = false
 	crouching = false
@@ -439,31 +451,103 @@ func stand_at(pos: Vector3, yaw: float) -> void:
 	search_progress = 0.0
 
 
+## Termine tout de suite le rangement en cours (fin de round, assis, caché...).
+func finish_stash() -> void:
+	if _stash_tw and _stash_tw.is_valid():
+		_stash_tw.custom_step(10.0)
+		_stash_tw.kill()
+	if _stash_arm:
+		_stash_arm.visible = false
+
+
 func clear_beers() -> void:
 	beer_count = 0
-	_rebuild_hand()
+	finish_stash()
+	for sl in _belt_slots:
+		for ch in sl.get_children():
+			if ch.name == "can":
+				ch.queue_free()
 
 
+## Une bière trouvée : elle arrive dans la main, puis le daron la range dans sa ceinture.
 func add_beer() -> void:
 	beer_count += 1
-	_rebuild_hand()
-	# la canette qui arrive dans la main mousse un peu
-	var kids := hand.get_children()
-	if not kids.is_empty():
-		var last: Node3D = kids[kids.size() - 1]
-		FX.beer_foam(last, Vector3(0, 0.07, 0), 12)
+	var idx := beer_count - 1
+	if idx >= _belt_slots.size() or not is_inside_tree():
+		return
+	var slot: Node3D = _belt_slots[idx]
+	if _stash_tw and _stash_tw.is_valid():
+		_stash_tw.custom_step(10.0)
+	# canette dans la main (bras droit qui entre dans le champ)
+	var can := _make_can()
+	_stash_arm.add_child(can)
+	can.position = Vector3(0.0, 0.07, -0.37)
+	_stash_arm.visible = true
+	_stash_arm.position = Vector3(0.2, -0.5, -0.05)
+	_stash_arm.rotation = Vector3(0.35, 0, 0)
+	FX.beer_foam(can, Vector3(0, 0.07, 0), 12)
+	_stash_tw = create_tween()
+	# on la montre fièrement...
+	_stash_tw.tween_property(_stash_arm, "position", Vector3(0.18, -0.3, -0.12), 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_stash_tw.parallel().tween_property(_stash_arm, "rotation", Vector3(0.15, 0.25, -0.15), 0.22)
+	_stash_tw.tween_interval(0.25)
+	# ...puis la main descend vers la taille
+	_stash_tw.tween_property(_stash_arm, "position", Vector3(0.14, -0.85, 0.08), 0.32).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	_stash_tw.parallel().tween_property(_stash_arm, "rotation", Vector3(-0.9, 0.1, 0.1), 0.32)
+	_stash_tw.tween_callback(_put_in_belt.bind(can, slot))
+	_stash_tw.tween_callback(func(): _stash_arm.visible = false)
 
 
-func _rebuild_hand() -> void:
-	for c in hand.get_children():
-		c.queue_free()
-	var shown := mini(beer_count, 6)
-	for i in shown:
-		var x := (i % 3) * 0.075
-		var y := -0.02 if i < 3 else 0.105
-		var can := Node3D.new()
-		can.position = Vector3(x, y, -(i % 3) * 0.02)
-		hand.add_child(can)
-		MU.cyl(can, 0.033, 0.12, Vector3.ZERO, Color(0.9, 0.7, 0.15), -1.0, 10)
-		MU.cyl(can, 0.034, 0.045, Vector3.ZERO, Color(0.75, 0.12, 0.1), -1.0, 10)
-		MU.cyl(can, 0.026, 0.012, Vector3(0, 0.065, 0), Color(0.8, 0.8, 0.82), -1.0, 10)
+func _put_in_belt(can: Node3D, slot: Node3D) -> void:
+	if not is_instance_valid(can) or not is_instance_valid(slot):
+		return
+	can.get_parent().remove_child(can)
+	slot.add_child(can)
+	can.name = "can"
+	can.position = Vector3(0, 0.03, 0)
+	can.rotation = Vector3.ZERO
+	can.scale = Vector3(1.3, 0.7, 1.3)
+	var tw := create_tween().set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(can, "scale", Vector3.ONE, 0.45)
+	tw.parallel().tween_property(can, "position", Vector3.ZERO, 0.25)
+	make_noise(0.8)
+
+
+func _make_can() -> Node3D:
+	var can := Node3D.new()
+	MU.cyl(can, 0.033, 0.12, Vector3.ZERO, Color(0.9, 0.7, 0.15), -1.0, 10)
+	MU.cyl(can, 0.034, 0.045, Vector3.ZERO, Color(0.75, 0.12, 0.1), -1.0, 10)
+	MU.cyl(can, 0.026, 0.012, Vector3(0, 0.065, 0), Color(0.8, 0.8, 0.82), -1.0, 10)
+	return can
+
+
+func _build_belt() -> void:
+	belt = Node3D.new()
+	belt.position = Vector3(0, STAND_EYE - 0.64, 0)
+	add_child(belt)
+	var leather := Color(0.36, 0.22, 0.12)
+	var ring := MeshInstance3D.new()
+	var tor := TorusMesh.new()
+	tor.inner_radius = 0.3
+	tor.outer_radius = 0.34
+	tor.rings = 24
+	tor.ring_segments = 6
+	ring.mesh = tor
+	ring.scale = Vector3(1, 2.2, 1)
+	ring.material_override = MU.mat(leather, 0.7)
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	belt.add_child(ring)
+	# boucle de ceinture
+	MU.box(belt, Vector3(0.1, 0.075, 0.02), Vector3(0, 0, -0.345), Color(0.95, 0.78, 0.3), 0.3)
+	MU.box(belt, Vector3(0.06, 0.04, 0.022), Vector3(0, 0, -0.346), leather)
+	# passants : on remplit à partir de l'avant, alternativement à droite et à gauche
+	for k in 18:
+		var side := 1.0 if k % 2 == 0 else -1.0
+		var a := side * deg_to_rad(18.0 + (k / 2) * 19.0)
+		var sl := Node3D.new()
+		sl.position = Vector3(sin(a) * 0.37, -0.01, -cos(a) * 0.37)
+		sl.rotation.y = -a
+		belt.add_child(sl)
+		var loop := MU.box(sl, Vector3(0.085, 0.035, 0.012), Vector3(0, -0.005, -0.03), leather.darkened(0.2), 0.7)
+		loop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_belt_slots.append(sl)
