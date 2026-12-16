@@ -14,6 +14,8 @@ const SFX = preload("res://scripts/sfx.gd")
 const PlayerScript = preload("res://scripts/player.gd")
 const LevelScript = preload("res://scripts/level.gd")
 const HidingSpot = preload("res://scripts/hiding_spot.gd")
+const Rig = preload("res://scripts/character_rig.gd")
+const FX = preload("res://scripts/fx.gd")
 
 enum S { IDLE, PATROL, WAIT, LOOK, INVESTIGATE, CHASE, SEARCH, CHECK, CHECK_OPEN, DISTRACT }
 
@@ -94,12 +96,7 @@ var _last_pos := Vector3.ZERO
 var _walk_t := 0.0
 var _last_step_sign := 1.0
 var _model: Node3D
-var _arm_l: Node3D
-var _arm_r: Node3D
-var _pupils: Array[MeshInstance3D] = []
-var _mouth: MeshInstance3D
-var _eye_normal: StandardMaterial3D
-var _eye_angry: StandardMaterial3D
+var rig: Rig
 var _bubble: Label3D
 var _mark: Label3D
 var _bubble_timer := 0.0
@@ -151,74 +148,11 @@ func _ready() -> void:
 func _build_model() -> void:
 	_model = Node3D.new()
 	add_child(_model)
-	var skin := Color(0.95, 0.76, 0.62)
-	var dress := Color(0.55, 0.25, 0.6) if is_mother_in_law else Color(0.82, 0.22, 0.27)
-	var hair := Color(0.85, 0.85, 0.88) if is_mother_in_law else Color(0.3, 0.17, 0.1)
 	_model.scale = Vector3.ONE * (0.96 if is_mother_in_law else 1.03)
-
-	# jambes + chaussons
-	for sx in [-0.1, 0.1]:
-		MU.cyl(_model, 0.055, 0.45, Vector3(sx, 0.225, 0), skin, 0.065, 10)
-		MU.rbox(_model, Vector3(0.13, 0.07, 0.24), Vector3(sx, 0.035, -0.04), Color(0.95, 0.6, 0.75), 0.03)
-	# robe + taille + buste
-	MU.cyl(_model, 0.36, 0.82, Vector3(0, 0.82, 0), dress, 0.21, 16)
-	MU.rbox(_model, Vector3(0.42, 0.42, 0.28), Vector3(0, 1.36, 0), dress.lightened(0.08), 0.1)
-	MU.cyl(_model, 0.06, 0.1, Vector3(0, 1.6, 0), skin, -1.0, 10)
-	# tablier
-	MU.rbox(_model, Vector3(0.34, 0.56, 0.02), Vector3(0, 0.95, -0.27), Color(0.97, 0.95, 0.9), 0.008)
-	MU.rbox(_model, Vector3(0.26, 0.2, 0.02), Vector3(0, 1.33, -0.15), Color(0.97, 0.95, 0.9), 0.008)
-	# tête
-	MU.sphere(_model, 0.17, Vector3(0, 1.75, 0), skin, 16)
-	MU.sphere(_model, 0.04, Vector3(0, 1.73, -0.17), skin.darkened(0.05), 8)
-	MU.sphere(_model, 0.185, Vector3(0, 1.8, 0.04), hair, 14)
-	MU.sphere(_model, 0.11, Vector3(0, 1.97, 0.1), hair, 12)
-	for i in 5:
-		var a := -1.2 + i * 0.6
-		MU.sphere(_model, 0.06, Vector3(sin(a) * 0.17, 1.86 + cos(a) * 0.05, 0.08), hair.lightened(0.05), 8)
-	# yeux (pupilles qui deviennent rouges et brillantes en poursuite)
-	_eye_normal = StandardMaterial3D.new()
-	_eye_normal.albedo_color = Color(0.08, 0.08, 0.1)
-	_eye_angry = StandardMaterial3D.new()
-	_eye_angry.albedo_color = Color(1.0, 0.1, 0.05)
-	_eye_angry.emission_enabled = true
-	_eye_angry.emission = Color(1.0, 0.05, 0.0)
-	_eye_angry.emission_energy_multiplier = 6.0
-	_eye_angry.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	for sx in [-0.065, 0.065]:
-		MU.sphere(_model, 0.038, Vector3(sx, 1.77, -0.145), Color(0.98, 0.98, 0.98), 10)
-		var pupil := MU.sphere(_model, 0.02, Vector3(sx, 1.77, -0.178), Color(0.08, 0.08, 0.1), 8)
-		pupil.material_override = _eye_normal
-		_pupils.append(pupil)
-		var brow := MU.rbox(_model, Vector3(0.08, 0.018, 0.02), Vector3(sx, 1.825, -0.16), hair.darkened(0.3), 0.006)
-		brow.rotation.z = -0.4 if sx < 0.0 else 0.4
-	_mouth = MU.rbox(_model, Vector3(0.09, 0.02, 0.02), Vector3(0, 1.66, -0.16), Color(0.35, 0.05, 0.05), 0.008)
-	if is_mother_in_law:
-		for sx in [-0.065, 0.065]:
-			var lens := MeshInstance3D.new()
-			var tor := TorusMesh.new()
-			tor.inner_radius = 0.04
-			tor.outer_radius = 0.05
-			lens.mesh = tor
-			lens.material_override = MU.mat(Color(0.2, 0.2, 0.2))
-			lens.rotation.x = PI * 0.5
-			lens.position = Vector3(sx, 1.77, -0.18)
-			_model.add_child(lens)
-
-	_arm_l = Node3D.new()
-	_arm_l.position = Vector3(-0.25, 1.52, 0)
-	_model.add_child(_arm_l)
-	MU.cyl(_arm_l, 0.05, 0.5, Vector3(0, -0.25, 0), skin, 0.045, 10)
-	MU.sphere(_arm_l, 0.055, Vector3(0, -0.52, 0), skin, 10)
-	_arm_r = Node3D.new()
-	_arm_r.position = Vector3(0.25, 1.52, 0)
-	_model.add_child(_arm_r)
-	MU.cyl(_arm_r, 0.05, 0.5, Vector3(0, -0.25, 0), skin, 0.045, 10)
-	MU.sphere(_arm_r, 0.055, Vector3(0, -0.52, 0), skin, 10)
-	if is_mother_in_law:
-		MU.rbox(_arm_r, Vector3(0.22, 0.2, 0.08), Vector3(0, -0.65, 0), Color(0.25, 0.15, 0.1), 0.03)
-	else:
-		var pin := MU.cyl(_arm_r, 0.045, 0.5, Vector3(0, -0.55, -0.08), Color(0.8, 0.62, 0.4), -1.0, 12)
-		pin.rotation.x = PI * 0.5
+	rig = Rig.new()
+	_model.add_child(rig)
+	rig.setup(Rig.K.MIL if is_mother_in_law else Rig.K.WIFE, Color(0.52, 0.27, 0.6) if is_mother_in_law else Color(0.82, 0.22, 0.27))
+	rig.footstep.connect(_on_footstep)
 
 	_bubble = Label3D.new()
 	_bubble.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -246,7 +180,7 @@ func speaker_name() -> String:
 
 
 func head_position() -> Vector3:
-	return global_position + Vector3(0, 1.75 * _model.scale.y, 0)
+	return rig.head_global() if rig else global_position + Vector3(0, 1.75, 0)
 
 
 func activate() -> void:
@@ -739,9 +673,7 @@ func _set_angry(on: bool) -> void:
 	if on == _scared_mode:
 		return
 	_scared_mode = on
-	for p in _pupils:
-		p.material_override = _eye_angry if on else _eye_normal
-		p.scale = Vector3.ONE * (1.4 if on else 1.0)
+	rig.set_angry(on)
 
 
 ## Pose du jumpscare : bras levés, yeux rouges, bouche grande ouverte.
@@ -750,46 +682,42 @@ func jumpscare_pose() -> void:
 	active = false
 	_scared_mode = false
 	_set_angry(true)
-	_mouth.scale = Vector3(1.6, 5.0, 1.0)
-	_arm_l.rotation = Vector3(-2.6, 0, 0.3)
-	_arm_r.rotation = Vector3(-2.6, 0, -0.3)
-	_model.rotation.x = 0.25
+	rig.mode = "scare"
+	rig.speed = 0.0
 	var tw := create_tween()
 	tw.tween_property(_model, "scale", Vector3.ONE * 1.18, 0.25).set_trans(Tween.TRANS_BACK)
 	_mark.text = ""
 	_bubble.visible = false
 
 
+func _on_footstep(pos: Vector3, strength: float) -> void:
+	var chasing := state == S.CHASE and active
+	_steps.volume_db = 2.0 if chasing else -6.0
+	_steps.pitch_scale = randf_range(0.85, 1.05) * (1.15 if chasing else 1.0)
+	_steps.play()
+	if chasing or strength > 1.4:
+		FX.dust_puff(get_parent(), pos, strength)
+
+
 func _animate(delta: float) -> void:
 	if _jumpscare:
-		_model.position = Vector3(randf_range(-0.01, 0.01), randf_range(-0.01, 0.01), 0)
+		rig.mode = "scare"
+		rig.animate(delta)
 		return
 	var hs := Vector2(velocity.x, velocity.z).length()
-	if hs > 0.1:
-		_walk_t += delta * hs * 3.2
-	var swing := minf(hs / 2.0, 1.3)
-	_model.position.y = absf(sin(_walk_t)) * 0.05 * swing
-	_arm_l.rotation.x = sin(_walk_t) * 0.6 * swing
 	var chasing := state == S.CHASE and active
-	_model.rotation.x = lerpf(_model.rotation.x, 0.18 if chasing else 0.0, clampf(delta * 6.0, 0.0, 1.0))
-	_mouth.scale = Vector3(1.0, 3.0 if chasing else 1.0, 1.0)
+	rig.speed = hs
+	rig.run_override = 1.0 if chasing and hs > 1.0 else clampf((hs - 2.4) / 2.0, 0.0, 0.4)
 	if chasing:
-		_arm_r.rotation.x = -2.4 + sin(Time.get_ticks_msec() * 0.015) * 0.5
+		rig.mode = "chase"
 	elif state == S.DISTRACT and _distract_arrived:
-		var tt := Time.get_ticks_msec() * 0.004
-		var bend := 0.35 if distract_kind == "baby" else 0.12
-		_model.rotation.x = lerpf(_model.rotation.x, bend, clampf(delta * 4.0, 0.0, 1.0))
-		_arm_r.rotation.x = -1.1 + sin(tt) * 0.25
-		_arm_l.rotation.x = -1.1 - sin(tt) * 0.25
+		rig.mode = "comfort"
+		rig.bend = 0.35 if distract_kind == "baby" else 0.12
+	elif (state == S.CHECK or state == S.CHECK_OPEN) and hs < 0.3:
+		rig.mode = "search"
 	else:
-		_arm_r.rotation.x = -sin(_walk_t) * 0.6 * swing
-	# bruit de pas
-	var sgn := signf(sin(_walk_t))
-	if hs > 0.3 and sgn != _last_step_sign:
-		_last_step_sign = sgn
-		_steps.volume_db = 2.0 if chasing else -6.0
-		_steps.pitch_scale = randf_range(0.85, 1.05) * (1.15 if chasing else 1.0)
-		_steps.play()
+		rig.mode = "move"
+	rig.animate(delta)
 	if _bubble_timer > 0.0:
 		_bubble_timer -= delta
 		if _bubble_timer <= 0.0:
@@ -860,8 +788,8 @@ func _end_distract() -> void:
 func resume_hunt() -> void:
 	_jumpscare = false
 	_model.scale = Vector3.ONE * (0.96 if is_mother_in_law else 1.03)
-	_model.rotation.x = 0.0
-	_mouth.scale = Vector3.ONE
+	_set_angry(false)
+	rig.mode = "move"
 	suspicion = 0.0
 	time_since_seen = 99.0
 	active = true

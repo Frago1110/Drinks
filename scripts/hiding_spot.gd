@@ -4,6 +4,7 @@ extends StaticBody3D
 ## bière qui jaillit, nuage de poussière).
 
 const MU = preload("res://scripts/mesh_util.gd")
+const FX = preload("res://scripts/fx.gd")
 
 var room := ""
 var display_name: String = "le meuble"
@@ -119,6 +120,9 @@ func search_tick(delta: float, progress: float = 0.5) -> void:
 	vis.scale = Vector3(1.0 + sq, 1.0 - sq, 1.0 + sq)
 	if _rummage == null:
 		_rummage = _make_rummage_particles()
+	if not _rummage.emitting:
+		# le meuble secoué recrache sa poussière
+		FX.dust_cloud(get_tree().current_scene, global_transform * Vector3(0, size.y * 0.5, size.z * 0.4), clampf(size.x, 0.5, 1.2))
 	_rummage.emitting = true
 
 
@@ -233,6 +237,9 @@ func play_found_fx(target: Node3D) -> void:
 	MU.cyl(can, 0.033, 0.12, Vector3.ZERO, Color(0.9, 0.7, 0.15), -1.0, 12)
 	MU.cyl(can, 0.034, 0.045, Vector3.ZERO, Color(0.75, 0.12, 0.1), -1.0, 12)
 	MU.cyl(can, 0.026, 0.012, Vector3(0, 0.065, 0), Color(0.8, 0.8, 0.82), -1.0, 12)
+	# mousse qui déborde + jet de mousse à l'ouverture (« pschitt »)
+	FX.foam_cap(can, 0.07, 0.034)
+	FX.beer_foam(can, Vector3(0, 0.08, 0), 30)
 	var glow := OmniLight3D.new()
 	glow.light_color = Color(1.0, 0.8, 0.3)
 	glow.light_energy = 2.5
@@ -246,6 +253,7 @@ func play_found_fx(target: Node3D) -> void:
 	var tw := create_tween()
 	tw.tween_property(can, "global_position", peak, 0.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tw.parallel().tween_property(can, "rotation:y", TAU * 1.5, 0.7)
+	tw.tween_callback(func(): FX.beer_foam(can, Vector3(0, 0.08, 0), 18))
 	tw.tween_interval(0.25)
 	var end_pos := target.global_position if is_instance_valid(target) else peak
 	tw.tween_property(can, "global_position", end_pos, 0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)

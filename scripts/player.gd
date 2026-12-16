@@ -7,6 +7,7 @@ signal unhid(spot: Node)
 signal interacted(obj: Node)
 
 const MU = preload("res://scripts/mesh_util.gd")
+const FX = preload("res://scripts/fx.gd")
 const HidingSpot = preload("res://scripts/hiding_spot.gd")
 
 const WALK_SPEED := 3.4
@@ -206,7 +207,12 @@ func _physics_process(delta: float) -> void:
 	_eye_h = lerpf(_eye_h, target_eye, clampf(10.0 * delta, 0.0, 1.0))
 	var hspeed := Vector2(velocity.x, velocity.z).length()
 	if hspeed > 0.3 and is_on_floor():
+		var prev_b := _bob_t
 		_bob_t += delta * hspeed * 2.4
+		# poussière soulevée à chaque foulée quand on court
+		if sprinting and int(prev_b / PI) != int(_bob_t / PI):
+			var fwd := -global_transform.basis.z
+			FX.dust_puff(get_parent(), global_position + fwd * 0.6 + Vector3(0, 0.02, 0), 1.3)
 	var amp := minf(hspeed / WALK_SPEED, 1.6)
 	head.position.y = _eye_h + sin(_bob_t * 2.0) * 0.035 * amp
 	head.position.x = cos(_bob_t) * 0.025 * amp
@@ -441,6 +447,11 @@ func clear_beers() -> void:
 func add_beer() -> void:
 	beer_count += 1
 	_rebuild_hand()
+	# la canette qui arrive dans la main mousse un peu
+	var kids := hand.get_children()
+	if not kids.is_empty():
+		var last: Node3D = kids[kids.size() - 1]
+		FX.beer_foam(last, Vector3(0, 0.07, 0), 12)
 
 
 func _rebuild_hand() -> void:

@@ -396,6 +396,9 @@ func _begin_round(d: Dictionary) -> void:
 		var dirb := Vector3(bp.x - ap.x, 0, bp.z - ap.z).normalized()
 		player.stand_at(ap - dirb * 0.5, atan2(-dirb.x, -dirb.z))
 
+	if OS.get_cmdline_user_args().has("vitrine"):
+		_vitrine()
+
 	gs = GS.PLAYING
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	hud.hide_overlay()
@@ -514,6 +517,7 @@ func _clear_wives() -> void:
 # ---------------------------------------------------------------- boucle
 
 func _process(delta: float) -> void:
+	_vitrine_step(delta)
 	match gs:
 		GS.PLAYING:
 			if Input.is_action_just_pressed("pause") and Engine.get_process_frames() != _resume_frame:
@@ -1566,3 +1570,49 @@ func _tutorial_update(delta: float) -> void:
 			_tuto_acc = 0.0
 		hud.flash_msg("Bien joué !", Color(0.5, 1.0, 0.6), 1.0)
 		_tutorial_next()
+
+
+# ---------------------------------------------------------------- test visuel des personnages
+
+var _vit_rigs: Array = []
+var _vit_t := 0.0
+var _vit_i := 0
+const VIT_MODES := ["idle", "move", "run", "search", "crouch", "chase", "comfort", "sit", "scare"]
+
+
+func _vitrine() -> void:
+	var Rig = load("res://scripts/character_rig.gd")
+	var base: Vector3 = player.global_position
+	var kinds := [[Rig.K.WIFE, Color(0.82, 0.22, 0.27)], [Rig.K.DARON, Color(0.2, 0.45, 0.85)], [Rig.K.MIL, Color(0.52, 0.27, 0.6)]]
+	for i in kinds.size():
+		var r = Rig.new()
+		add_child(r)
+		r.setup(kinds[i][0], kinds[i][1])
+		r.global_position = base + Vector3(-0.9 + i * 0.9, 0, -1.9)
+		r.rotation.y = 0.35 * (i - 1) + PI
+		_vit_rigs.append(r)
+
+
+func _vitrine_step(delta: float) -> void:
+	if _vit_rigs.is_empty():
+		return
+	_vit_t += delta
+	if _vit_t > 3.0:
+		_vit_t = 0.0
+		_vit_i = (_vit_i + 1) % VIT_MODES.size()
+		hud.flash_msg("Anim : " + VIT_MODES[_vit_i], Color(1, 1, 1), 2.5)
+	var m: String = VIT_MODES[_vit_i]
+	for r in _vit_rigs:
+		r.mode = m
+		r.speed = 0.0
+		r.run_override = -1.0
+		if m == "move" or m == "chase":
+			r.mode = "move" if m == "move" else "chase"
+			r.speed = 1.4 if m == "move" else 4.5
+			r.run_override = 0.0 if m == "move" else 1.0
+		elif m == "run":
+			r.mode = "move"
+			r.speed = 4.5
+			r.run_override = 1.0
+		r.set_angry(m == "chase" or m == "scare")
+		r.animate(delta)

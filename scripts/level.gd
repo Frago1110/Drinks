@@ -4,6 +4,7 @@ extends Node3D
 ## décor, télé, et graphe de déplacement pour l'IA.
 
 const MU = preload("res://scripts/mesh_util.gd")
+const FX = preload("res://scripts/fx.gd")
 const HidingSpot = preload("res://scripts/hiding_spot.gd")
 
 const WALL_H := 2.7
@@ -492,6 +493,9 @@ func _room_lights(key: String, base_y: float) -> void:
 		room_lights.append(l)
 		var lamp := MU.cyl(_par(), 0.25, 0.08, Vector3(c.x, base_y + WALL_H - 0.04, c.y), Color(1, 0.95, 0.8), 0.18, 16)
 		lamp.material_override = MU.mat(Color(1, 0.93, 0.78), 0.5, 0.9)
+	# poussière en suspension qui brille dans la lumière des lampes
+	if key != "garage" and key != "jardin":
+		FX.ambient_motes(_par(), r, base_y, WALL_H)
 
 
 # ================================================================ outils meubles
