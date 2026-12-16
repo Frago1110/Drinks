@@ -111,7 +111,7 @@ func host(name: String, p: int = DEFAULT_PORT) -> void:
 		return
 	peer.get_host().compress(ENetConnection.COMPRESS_RANGE_CODER)
 	multiplayer.multiplayer_peer = peer
-	players = {1: {"name": local_name}}
+	players = {1: {"name": local_name, "outfit": Progress.outfit()}}
 	lan_code = make_code(lan_ip, port)
 	invite_code = lan_code
 	hosted.emit(true, "")
@@ -218,6 +218,7 @@ func join(code_or_ip: String, name: String) -> void:
 
 func _on_connected() -> void:
 	_register.rpc_id(1, local_name, VERSION)
+	_set_outfit.rpc_id(1, Progress.outfit())
 
 
 func _on_connection_failed() -> void:
@@ -242,6 +243,22 @@ func _register(name: String, version: String) -> void:
 		return
 	players[id] = {"name": _unique_name(_clean(name))}
 	_sync_players()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _set_outfit(o: Dictionary) -> void:
+	if not multiplayer.is_server():
+		return
+	var id := multiplayer.get_remote_sender_id()
+	if players.has(id):
+		players[id]["outfit"] = o
+		_sync_players()
+
+
+func outfit_of(id: int) -> Dictionary:
+	if players.has(id) and players[id].has("outfit"):
+		return players[id]["outfit"]
+	return {}
 
 
 func _kick(id: int, reason: String) -> void:

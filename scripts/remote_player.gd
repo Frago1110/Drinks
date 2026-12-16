@@ -14,6 +14,7 @@ const F_SIT := 32
 
 var peer_id := 0
 var display_name := "Daron"
+var outfit: Dictionary = {}
 var level: Node = null
 
 # interface « joueur » lue par la femme
@@ -55,7 +56,7 @@ func _build_model() -> void:
 	var cols: Array[Color] = [Color(0.2, 0.45, 0.85), Color(0.85, 0.3, 0.25), Color(0.3, 0.7, 0.4), Color(0.9, 0.7, 0.2)]
 	rig = Rig.new()
 	_model.add_child(rig)
-	rig.setup(Rig.K.DARON, cols[peer_id % cols.size()])
+	rig.setup(Rig.K.DARON, cols[peer_id % cols.size()], false, outfit)
 	rig.footstep.connect(_on_footstep)
 	_tag = Label3D.new()
 	_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED

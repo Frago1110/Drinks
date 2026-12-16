@@ -199,6 +199,7 @@ func build() -> void:
 	_build_graph()
 	for sp in spots:
 		sp.room = room_of(sp.global_position)
+		_mark_special(sp)
 	set_unlocked(1)
 	optimize_static()
 
@@ -809,6 +810,7 @@ func _build_salon() -> void:
 	ll.light_energy = 0.5
 	ll.omni_range = 4.0
 	lamp.add_child(ll)
+	floor_lamp = ll
 
 	_rug(Rect2(2.6, 2.4, 3.8, 2.4), Color(0.72, 0.28, 0.24), Color(0.85, 0.62, 0.35))
 	MU.box(self, Vector3(1.6, 0.18, 0.03), Vector3(6.0, 2.05, 8.88), Color(0.35, 0.7, 0.95))
@@ -2433,14 +2435,102 @@ func reset_spots() -> void:
 		s.reset_spot()
 
 
-func hide_beers(n: int) -> void:
+func hide_beers(n: int, rng_seed: int = -1) -> void:
+	var rng := RandomNumberGenerator.new()
+	if rng_seed >= 0:
+		rng.seed = rng_seed
+	else:
+		rng.randomize()
+	var pool: Array = []
+	var specials: Array = []
+	for s in spots:
+		if unlocked.has(s.room):
+			pool.append(s)
+			if s.special != "":
+				specials.append(s)
+	_shuffle(pool, rng)
+	var placed := 0
+	# une chance sur trois qu'une des bières soit dans une cachette spéciale (frigo, congélateur, chasse d'eau)
+	if not specials.is_empty() and n >= 2 and rng.randf() < 0.35:
+		specials[rng.randi() % specials.size()].has_beer = true
+		placed += 1
+	for sp in pool:
+		if placed >= n:
+			break
+		if not sp.has_beer:
+			sp.has_beer = true
+			placed += 1
+
+
+func _shuffle(arr: Array, rng: RandomNumberGenerator) -> void:
+	for i in range(arr.size() - 1, 0, -1):
+		var j := rng.randi() % (i + 1)
+		var tmp = arr[i]
+		arr[i] = arr[j]
+		arr[j] = tmp
+
+
+## Round « bière en or » : une seule bière, dans une des cachettes les plus éloignées du canapé.
+func hide_golden() -> void:
 	var pool: Array = []
 	for s in spots:
 		if unlocked.has(s.room):
 			pool.append(s)
-	pool.shuffle()
-	for i in mini(n, pool.size()):
-		pool[i].has_beer = true
+	pool.sort_custom(func(a, b): return a.global_position.distance_to(couch_return_pos) > b.global_position.distance_to(couch_return_pos))
+	if pool.is_empty():
+		return
+	var sp = pool[randi() % mini(4, pool.size())]
+	sp.has_beer = true
+	sp.golden = true
+
+
+func _mark_special(sp: HidingSpot) -> void:
+	var n := sp.display_name.to_lower()
+	if n.contains("frigo") or n.contains("congélateur"):
+		sp.special = "froid"
+	elif n.contains("wc") or (n.contains("toilettes") and sp.size.y < 1.0):
+		sp.special = "chasse"
+		if n.contains("étage"):
+			sp.display_name = "la chasse d'eau de l'étage"
+		elif n.contains("invités"):
+			sp.display_name = "la chasse d'eau des invités"
+		else:
+			sp.display_name = "la chasse d'eau"
+	if sp.special != "":
+		sp.search_time *= 1.6
+
+
+## Position de la porte d'entrée (pour le livreur).
+func front_door_pos() -> Vector3:
+	var c = spot_in_room("couloir", "entrée")
+	if c:
+		return c.global_position
+	return room_center("couloir")
+
+
+## Coupure de courant : toutes les lampes s'éteignent (et la télé).
+var power_on := true
+var floor_lamp: OmniLight3D
+var _lamp_mats: Array = []
+
+
+func set_power(on: bool) -> void:
+	power_on = on
+	for l in room_lights:
+		l.visible = on
+	if on:
+		for l in up_lights:
+			l.visible = unlocked.has("palier")
+	else:
+		for l in up_lights:
+			l.visible = false
+	if tv_glow:
+		tv_glow.visible = on
+	if floor_lamp:
+		floor_lamp.visible = on
+	MU.mat(Color(1, 0.93, 0.75), 0.8, 1.0).emission_enabled = on
+	var lamp_m: StandardMaterial3D = MU.mat(Color(1, 0.93, 0.78), 0.5, 0.9)
+	lamp_m.emission_enabled = on
 
 
 

@@ -6,7 +6,7 @@ signal changed
 
 const PATH := "user://settings.cfg"
 
-const ACTIONS: Array[String] = ["move_forward", "move_back", "move_left", "move_right", "look_left", "look_right", "look_up", "look_down", "sprint", "crouch", "interact", "hide", "use_item", "use_perk", "pause"]
+const ACTIONS: Array[String] = ["move_forward", "move_back", "move_left", "move_right", "look_left", "look_right", "look_up", "look_down", "sprint", "crouch", "interact", "hide", "use_item", "use_perk", "flashlight", "photo", "pause"]
 
 const LABELS := {
 	"move_forward": "Avancer",
@@ -23,6 +23,8 @@ const LABELS := {
 	"hide": "Se cacher / sortir",
 	"use_item": "Lancer un objet",
 	"use_perk": "Activer un atout",
+	"flashlight": "Lampe torche",
+	"photo": "Mode photo",
 	"pause": "Pause",
 }
 
@@ -42,6 +44,8 @@ const DEFAULTS := {
 	"hide": KEY_F,
 	"use_item": KEY_G,
 	"use_perk": KEY_R,
+	"flashlight": KEY_L,
+	"photo": KEY_P,
 	"pause": KEY_ESCAPE,
 }
 
@@ -63,12 +67,20 @@ var fps_limit := 0
 ## Qualité : 0 = haute, 1 = moyenne, 2 = performance
 var quality := 0
 var show_fps := false
+var sfx_volume := 1.0
+var ambience_volume := 0.7
+var colorblind := false
+var subtitles := true
+var text_scale := 1.0
+var no_jumpscare := false
 const FPS_CHOICES := [0, 60, 120, 144, 165, 180, 240, -1]
 const QUALITY_NAMES := ["Haute", "Moyenne", "Performance"]
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_make_buses()
+	get_tree().node_added.connect(_route_audio)
 	load_settings()
 	apply_inputs()
 	apply_audio()
@@ -95,6 +107,12 @@ func load_settings() -> void:
 	fps_limit = int(cf.get_value("video", "fps_limit", 0))
 	quality = int(cf.get_value("video", "quality", 0))
 	show_fps = bool(cf.get_value("video", "show_fps", false))
+	sfx_volume = float(cf.get_value("audio", "sfx", 1.0))
+	ambience_volume = float(cf.get_value("audio", "ambience", 0.7))
+	colorblind = bool(cf.get_value("access", "colorblind", false))
+	subtitles = bool(cf.get_value("access", "subtitles", true))
+	text_scale = float(cf.get_value("access", "text_scale", 1.0))
+	no_jumpscare = bool(cf.get_value("access", "no_jumpscare", false))
 	for a in ACTIONS:
 		bindings[a] = int(cf.get_value("keys", a, DEFAULTS[a]))
 
@@ -111,6 +129,12 @@ func save_settings() -> void:
 	cf.set_value("video", "fps_limit", fps_limit)
 	cf.set_value("video", "quality", quality)
 	cf.set_value("video", "show_fps", show_fps)
+	cf.set_value("audio", "sfx", sfx_volume)
+	cf.set_value("audio", "ambience", ambience_volume)
+	cf.set_value("access", "colorblind", colorblind)
+	cf.set_value("access", "subtitles", subtitles)
+	cf.set_value("access", "text_scale", text_scale)
+	cf.set_value("access", "no_jumpscare", no_jumpscare)
 	cf.set_value("audio", "volume", volume)
 	cf.set_value("online", "name", player_name)
 	cf.set_value("stats", "tutorial_done", tutorial_done)
@@ -175,6 +199,46 @@ func apply_inputs() -> void:
 	_reset_action("confirm")
 	for k in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
 		_add_key("confirm", k)
+	_add_gamepad()
+
+
+## Manette (Xbox / PlayStation / Steam Deck) : en plus du clavier, non modifiable pour l'instant.
+func _add_gamepad() -> void:
+	_add_axis("move_forward", JOY_AXIS_LEFT_Y, -1.0)
+	_add_axis("move_back", JOY_AXIS_LEFT_Y, 1.0)
+	_add_axis("move_left", JOY_AXIS_LEFT_X, -1.0)
+	_add_axis("move_right", JOY_AXIS_LEFT_X, 1.0)
+	_add_axis("look_left", JOY_AXIS_RIGHT_X, -1.0)
+	_add_axis("look_right", JOY_AXIS_RIGHT_X, 1.0)
+	_add_axis("look_up", JOY_AXIS_RIGHT_Y, -1.0)
+	_add_axis("look_down", JOY_AXIS_RIGHT_Y, 1.0)
+	_add_axis("use_item", JOY_AXIS_TRIGGER_RIGHT, 1.0)
+	_add_axis("sprint", JOY_AXIS_TRIGGER_LEFT, 1.0)
+	_add_button("sprint", JOY_BUTTON_LEFT_STICK)
+	_add_button("crouch", JOY_BUTTON_B)
+	_add_button("interact", JOY_BUTTON_A)
+	_add_button("hide", JOY_BUTTON_X)
+	_add_button("use_perk", JOY_BUTTON_Y)
+	_add_button("flashlight", JOY_BUTTON_DPAD_UP)
+	_add_button("photo", JOY_BUTTON_DPAD_DOWN)
+	_add_button("pause", JOY_BUTTON_START)
+	_add_button("confirm", JOY_BUTTON_A)
+	_add_button("confirm", JOY_BUTTON_START)
+	for a in ["move_forward", "move_back", "move_left", "move_right", "look_left", "look_right", "look_up", "look_down"]:
+		InputMap.action_set_deadzone(a, 0.2)
+
+
+func _add_axis(a: String, axis: int, dir: float) -> void:
+	var ev := InputEventJoypadMotion.new()
+	ev.axis = axis as JoyAxis
+	ev.axis_value = dir
+	InputMap.action_add_event(a, ev)
+
+
+func _add_button(a: String, b: int) -> void:
+	var ev := InputEventJoypadButton.new()
+	ev.button_index = b as JoyButton
+	InputMap.action_add_event(a, ev)
 
 
 func _reset_action(a: String) -> void:
@@ -192,6 +256,29 @@ func _add_key(a: String, physical: int) -> void:
 
 func apply_audio() -> void:
 	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(volume, 0.0001)))
+	var fx := AudioServer.get_bus_index("Effets")
+	if fx >= 0:
+		AudioServer.set_bus_volume_db(fx, linear_to_db(maxf(sfx_volume, 0.0001)))
+	var amb := AudioServer.get_bus_index("Ambiance")
+	if amb >= 0:
+		AudioServer.set_bus_volume_db(amb, linear_to_db(maxf(ambience_volume, 0.0001)))
+
+
+## Deux bus audio sous le principal : « Effets » (tout le jeu) et « Ambiance » (le match à la télé).
+func _make_buses() -> void:
+	for nm in ["Effets", "Ambiance"]:
+		if AudioServer.get_bus_index(nm) < 0:
+			AudioServer.add_bus()
+			var i := AudioServer.bus_count - 1
+			AudioServer.set_bus_name(i, nm)
+			AudioServer.set_bus_send(i, "Master")
+
+
+## Tout son créé par le jeu passe par « Effets » (sauf ceux déjà rangés ailleurs).
+func _route_audio(n: Node) -> void:
+	if n is AudioStreamPlayer or n is AudioStreamPlayer2D or n is AudioStreamPlayer3D:
+		if n.bus == &"Master":
+			n.bus = &"Effets"
 
 
 ## Nom lisible de la touche (adapté à la disposition du clavier, ex. "Z" en AZERTY).

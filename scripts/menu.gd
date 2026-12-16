@@ -53,6 +53,20 @@ var _mp_leave: Button
 var _go_retry: Button
 var _notice: Label
 var _pause_info: Label
+var _fxl: Label
+var _aml: Label
+var _tsl: Label
+var shop_panel: Control
+var ach_panel: Control
+var _shop_list: VBoxContainer
+var _shop_caps: Label
+var _shop_cat := "maillot"
+var _shop_tabs: Dictionary = {}
+var _preview_root: Node3D
+var _preview_rig: Node3D
+var _main_caps: Label
+var _ach_list: VBoxContainer
+var _ach_count: Label
 
 
 func _ready() -> void:
@@ -74,7 +88,10 @@ func _ready() -> void:
 	_build_pause()
 	_build_gameover()
 	_build_multi()
+	_build_shop()
+	_build_achievements()
 	hide_all()
+	Progress.capsules_changed.connect(func(_t): _refresh_caps())
 	Net.lobby_changed.connect(_refresh_lobby)
 	Net.hosted.connect(_on_hosted)
 	Net.upnp_finished.connect(_on_upnp_finished)
@@ -179,10 +196,23 @@ func _build_main() -> void:
 	var spacer := Control.new()
 	spacer.custom_minimum_size = Vector2(0, 24)
 	v.add_child(spacer)
-	for b in [_button("JOUER (SOLO)", func(): play_pressed.emit()), _button("MULTIJOUEUR", func(): show_multi()), _button("OPTIONS", func(): show_options(false)), _button("QUITTER", func(): Reporter.clean_quit())]:
+	for b in [_button("JOUER (SOLO)", func(): play_pressed.emit()), _button("MULTIJOUEUR", func(): show_multi())]:
 		var hb := CenterContainer.new()
 		hb.add_child(b)
 		v.add_child(hb)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 10)
+	row.add_child(_button("BOUTIQUE", func(): show_shop(), 165.0))
+	row.add_child(_button("SUCCÈS", func(): show_achievements(), 165.0))
+	v.add_child(row)
+	for b in [_button("OPTIONS", func(): show_options(false)), _button("QUITTER", func(): Reporter.clean_quit())]:
+		var hb := CenterContainer.new()
+		hb.add_child(b)
+		v.add_child(hb)
+	_main_caps = _title("", 22, Color(1.0, 0.85, 0.4))
+	v.add_child(_main_caps)
+	_refresh_caps()
 	_notice = _title("", 22, Color(1.0, 0.6, 0.45))
 	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_notice.custom_minimum_size = Vector2(700, 0)
@@ -342,6 +372,18 @@ func _build_options() -> void:
 		Settings.quality = (Settings.quality + 1) % 3
 		Settings.apply_video()
 		Settings.save_settings()))
+	_fxl = _slider_row(v, "Effets sonores", 0.0, 1.0, 0.05, Settings.sfx_volume, func(val: float):
+		Settings.sfx_volume = val
+		Settings.apply_audio()
+		_fxl.text = "%d%%" % int(val * 100.0)
+		Settings.save_settings())
+	_fxl.text = "%d%%" % int(Settings.sfx_volume * 100.0)
+	_aml = _slider_row(v, "Ambiance (match à la télé)", 0.0, 1.0, 0.05, Settings.ambience_volume, func(val: float):
+		Settings.ambience_volume = val
+		Settings.apply_audio()
+		_aml.text = "%d%%" % int(val * 100.0)
+		Settings.save_settings())
+	_aml.text = "%d%%" % int(Settings.ambience_volume * 100.0)
 	var fpsc := CheckBox.new()
 	fpsc.text = "Afficher le compteur d'images/s"
 	fpsc.button_pressed = Settings.show_fps
@@ -349,6 +391,21 @@ func _build_options() -> void:
 		Settings.show_fps = on
 		Settings.save_settings())
 	v.add_child(fpsc)
+
+	v.add_child(_section("Accessibilité"))
+	for opt in [["Désactiver les jumpscares (pas de cri ni de visage en gros plan)", "no_jumpscare"], ["Mode daltonien (couleurs d'alerte bleu / orange / violet)", "colorblind"], ["Sous-titres des répliques", "subtitles"]]:
+		var cbx := CheckBox.new()
+		cbx.text = opt[0]
+		var key: String = opt[1]
+		cbx.button_pressed = bool(Settings.get(key))
+		cbx.toggled.connect(_on_access_toggle.bind(key))
+		v.add_child(cbx)
+	_tsl = _slider_row(v, "Taille des textes (bulles, sous-titres)", 0.8, 1.8, 0.1, Settings.text_scale, func(val: float):
+		Settings.text_scale = val
+		_tsl.text = "x%.1f" % val
+		Settings.save_settings())
+	_tsl.text = "x%.1f" % Settings.text_scale
+	v.add_child(_small_label("Manette : stick gauche pour bouger, stick droit pour regarder, A fouiller, X se cacher, B s'accroupir, gâchette gauche courir, gâchette droite lancer, Y atout, croix haut lampe, croix bas photo, Start pause.", 17, Color(0.75, 0.8, 0.9), 680.0))
 
 	v.add_child(_section("Touches  (clique puis appuie sur une touche)"))
 	for a in Settings.ACTIONS:
@@ -374,6 +431,11 @@ func _build_options() -> void:
 	hb.add_child(back)
 	outer.add_child(hb)
 	_refresh_bindings()
+
+
+func _on_access_toggle(on: bool, key: String) -> void:
+	Settings.set(key, on)
+	Settings.save_settings()
 
 
 func _on_reset_keys() -> void:
@@ -468,6 +530,10 @@ func _input(event: InputEvent) -> void:
 # ---------------------------------------------------------------- API
 
 func hide_all() -> void:
+	if shop_panel:
+		shop_panel.visible = false
+		ach_panel.visible = false
+		_preview_root.visible = false
 	main_panel.visible = false
 	multi_panel.visible = false
 	options_panel.visible = false
@@ -478,7 +544,7 @@ func hide_all() -> void:
 
 
 func is_open() -> bool:
-	return main_panel.visible or options_panel.visible or pause_panel.visible or multi_panel.visible
+	return main_panel.visible or options_panel.visible or pause_panel.visible or multi_panel.visible or shop_panel.visible or ach_panel.visible
 
 
 func show_main() -> void:
@@ -843,3 +909,230 @@ func _on_report_bug() -> void:
 	Reporter.open_folder()
 	if _pause_info:
 		_pause_info.text = "Rapport créé (chemin copié) : %s" % ProjectSettings.globalize_path(path)
+
+
+# ---------------------------------------------------------------- boutique
+
+func _refresh_caps() -> void:
+	var t := "Capsules : %d" % Progress.capsules
+	if _main_caps:
+		_main_caps.text = t + "   ·   Succès : %d / %d" % [Progress.unlocked.size(), Progress.ACHIEVEMENTS.size()]
+	if _shop_caps:
+		_shop_caps.text = t
+
+
+func _panel_box(w: float, h: float, title: String, col: Color) -> VBoxContainer:
+	var c := CenterContainer.new()
+	c.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(c)
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(w, h)
+	c.add_child(panel)
+	var outer := VBoxContainer.new()
+	outer.add_theme_constant_override("separation", 12)
+	panel.add_child(outer)
+	outer.add_child(_title(title, 50, col))
+	outer.set_meta("center", c)
+	return outer
+
+
+func _build_shop() -> void:
+	var outer := _panel_box(1060, 680, "BOUTIQUE", Color(1.0, 0.82, 0.25))
+	shop_panel = outer.get_meta("center")
+	_shop_caps = _title("", 24, Color(1.0, 0.85, 0.4))
+	outer.add_child(_shop_caps)
+	var tabs := HBoxContainer.new()
+	tabs.alignment = BoxContainer.ALIGNMENT_CENTER
+	tabs.add_theme_constant_override("separation", 8)
+	outer.add_child(tabs)
+	for cat in Progress.CATEGORIES:
+		var cid: String = cat[0]
+		var b := _small_button(cat[1], _on_shop_tab.bind(cid), 190.0)
+		tabs.add_child(b)
+		_shop_tabs[cat[0]] = b
+	var body := HBoxContainer.new()
+	body.add_theme_constant_override("separation", 18)
+	outer.add_child(body)
+	# aperçu du daron qui tourne
+	var svc := SubViewportContainer.new()
+	svc.custom_minimum_size = Vector2(300, 440)
+	svc.stretch = true
+	body.add_child(svc)
+	var sv := SubViewport.new()
+	sv.own_world_3d = true
+	sv.transparent_bg = true
+	sv.msaa_3d = Viewport.MSAA_4X
+	svc.add_child(sv)
+	_preview_root = Node3D.new()
+	sv.add_child(_preview_root)
+	var cam := Camera3D.new()
+	cam.position = Vector3(0, 1.0, 3.5)
+	cam.rotation.x = -0.03
+	cam.fov = 38.0
+	_preview_root.add_child(cam)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-35, 30, 0)
+	sun.light_energy = 1.2
+	_preview_root.add_child(sun)
+	var fill := OmniLight3D.new()
+	fill.position = Vector3(-1.5, 1.5, 2.0)
+	fill.light_energy = 0.6
+	_preview_root.add_child(fill)
+	var we := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_CLEAR_COLOR
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.75, 0.72, 0.8)
+	env.ambient_light_energy = 0.6
+	we.environment = env
+	_preview_root.add_child(we)
+	_rebuild_preview()
+	Progress.outfit_changed.connect(_rebuild_preview)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(700, 440)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	body.add_child(scroll)
+	_shop_list = VBoxContainer.new()
+	_shop_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_shop_list.add_theme_constant_override("separation", 8)
+	scroll.add_child(_shop_list)
+	var back := _button("RETOUR", func(): show_main())
+	var hb := CenterContainer.new()
+	hb.add_child(back)
+	outer.add_child(hb)
+
+
+func _rebuild_preview() -> void:
+	if _preview_rig and is_instance_valid(_preview_rig):
+		_preview_rig.queue_free()
+	var Rig = load("res://scripts/character_rig.gd")
+	_preview_rig = Rig.new()
+	_preview_root.add_child(_preview_rig)
+	_preview_rig.setup(Rig.K.DARON, Color(0.3, 0.6, 0.85), false, Progress.outfit())
+	_preview_rig.mode = "idle"
+
+
+func _process(delta: float) -> void:
+	if shop_panel and shop_panel.visible and _preview_rig and is_instance_valid(_preview_rig):
+		_preview_rig.rotation.y += delta * 0.7
+		_preview_rig.animate(delta)
+
+
+func _on_shop_tab(cid: String) -> void:
+	_shop_cat = cid
+	_refresh_shop()
+
+
+func _on_shop_equip(id: String) -> void:
+	Progress.equip(id)
+	_refresh_shop()
+
+
+func _on_shop_buy(id: String) -> void:
+	if Progress.buy(id):
+		_refresh_shop()
+
+
+func show_shop() -> void:
+	hide_all()
+	dim.visible = true
+	dim.color = Color(0.04, 0.03, 0.06, 0.75)
+	shop_panel.visible = true
+	_preview_root.visible = true
+	_refresh_shop()
+
+
+func _refresh_shop() -> void:
+	_refresh_caps()
+	for k in _shop_tabs:
+		_shop_tabs[k].modulate = Color(1, 1, 1) if k == _shop_cat else Color(0.65, 0.65, 0.7)
+	for c in _shop_list.get_children():
+		c.queue_free()
+	for id in Progress.SHOP:
+		var it: Dictionary = Progress.SHOP[id]
+		if it["cat"] != _shop_cat:
+			continue
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 14)
+		if it.has("color"):
+			var sw := ColorRect.new()
+			sw.color = it["color"]
+			sw.custom_minimum_size = Vector2(34, 34)
+			sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			row.add_child(sw)
+		else:
+			row.add_child(_icon_rect("star" if it["cat"] == "atout" else ("house" if it["cat"] == "carte" else "team"), 34))
+		var name_l := _small_label(str(it["name"]), 22)
+		name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(name_l)
+		var owned: bool = Progress.owned.has(id)
+		var equipped: bool = Progress.equipped.get(it["cat"], "") == id
+		var b: Button
+		if equipped:
+			b = _small_button("Équipé", func(): pass, 200.0)
+			b.disabled = true
+		elif owned:
+			b = _small_button("Équiper", _on_shop_equip.bind(id), 200.0)
+		else:
+			var price := int(it["price"])
+			b = _small_button("Acheter  %d" % price, _on_shop_buy.bind(id), 200.0)
+			b.disabled = Progress.capsules < price
+		row.add_child(b)
+		_shop_list.add_child(row)
+	var hint := ""
+	match _shop_cat:
+		"atout":
+			hint = "L'atout de départ est disponible dès le round 1 de chaque partie solo."
+		"carte":
+			hint = "La carte choisie sert pour les parties solo (la grande maison est faite pour le multijoueur)."
+		_:
+			hint = "Ta tenue est visible quand tu regardes vers le bas, et par les autres joueurs en ligne."
+	_shop_list.add_child(_small_label(hint, 18, Color(0.75, 0.8, 0.9), 680.0))
+	_shop_list.add_child(_small_label("Gagne des capsules en finissant des rounds (+ bières trouvées, bonus, succès).", 18, Color(0.75, 0.8, 0.9), 680.0))
+
+
+# ---------------------------------------------------------------- succès
+
+func _build_achievements() -> void:
+	var outer := _panel_box(900, 680, "SUCCÈS", Color(1.0, 0.82, 0.25))
+	ach_panel = outer.get_meta("center")
+	_ach_count = _title("", 22, Color(0.85, 0.9, 1.0))
+	outer.add_child(_ach_count)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(860, 470)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	outer.add_child(scroll)
+	_ach_list = VBoxContainer.new()
+	_ach_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ach_list.add_theme_constant_override("separation", 6)
+	scroll.add_child(_ach_list)
+	var back := _button("RETOUR", func(): show_main())
+	var hb := CenterContainer.new()
+	hb.add_child(back)
+	outer.add_child(hb)
+
+
+func show_achievements() -> void:
+	hide_all()
+	dim.visible = true
+	dim.color = Color(0.04, 0.03, 0.06, 0.75)
+	ach_panel.visible = true
+	for c in _ach_list.get_children():
+		c.queue_free()
+	_ach_count.text = "%d / %d débloqués" % [Progress.unlocked.size(), Progress.ACHIEVEMENTS.size()]
+	for id in Progress.ACHIEVEMENTS:
+		var a: Array = Progress.ACHIEVEMENTS[id]
+		var got: bool = Progress.unlocked.has(id)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 14)
+		var ic := _icon_rect("star", 36)
+		ic.modulate = Color(1, 1, 1) if got else Color(0.25, 0.25, 0.3, 0.6)
+		row.add_child(ic)
+		var col := VBoxContainer.new()
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col.add_theme_constant_override("separation", 0)
+		col.add_child(_small_label(str(a[0]), 22, Color(1.0, 0.85, 0.35) if got else Color(0.75, 0.75, 0.8)))
+		col.add_child(_small_label(str(a[1]), 17, Color(0.85, 0.85, 0.9) if got else Color(0.55, 0.55, 0.6)))
+		row.add_child(col)
+		row.add_child(_small_label(("✔  +%d" if got else "+%d capsules") % int(a[2]), 19, Color(0.5, 1, 0.5) if got else Color(0.6, 0.6, 0.65)))
+		_ach_list.add_child(row)

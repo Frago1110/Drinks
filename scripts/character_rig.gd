@@ -64,10 +64,15 @@ static var _mat_cache: Dictionary = {}
 
 ## Vue à la 1re personne : pas de haut du torse (la caméra est juste au-dessus)
 var first_person := false
+## Tenue du daron (boutique) : {"shirt": Color, "mustache": int, "slippers": Color, "bunny": bool}
+var outfit: Dictionary = {}
 
 
-func setup(k: int, color: Color, fp: bool = false) -> void:
+func setup(k: int, color: Color, fp: bool = false, out: Dictionary = {}) -> void:
 	first_person = fp
+	outfit = out
+	if out.has("shirt"):
+		color = out["shirt"]
 	kind = k
 	main_color = color
 	_build()
@@ -171,6 +176,8 @@ func _build() -> void:
 	var top := main_color
 	var legs_col := Color(0.24, 0.3, 0.48) if daron else skin
 	var shoe := Color(0.28, 0.2, 0.16) if daron else (Color(0.95, 0.6, 0.75) if wife else Color(0.4, 0.3, 0.35))
+	if daron and outfit.has("slippers"):
+		shoe = outfit["slippers"]
 	var hair := Color(0.3, 0.17, 0.1) if wife else (Color(0.86, 0.86, 0.9) if mil else Color(0.25, 0.17, 0.12))
 
 	_hip_h = 0.92 if daron else 0.9
@@ -194,6 +201,11 @@ func _build() -> void:
 		_cyl(shin[i], leg_r * 0.7, leg_r * 0.88, shin_l, Vector3(0, -shin_l * 0.5, 0), legs_col, 7)
 		foot[i] = _joint(shin[i], Vector3(0, -shin_l, 0), "foot%d" % i)
 		_box(foot[i], Vector3(0.13 if daron else 0.11, 0.08, 0.25), Vector3(0, -0.04, -0.05), shoe)
+		if daron and outfit.get("bunny", false):
+			# oreilles de lapin sur les pantoufles
+			for ex in [-0.035, 0.035]:
+				_box(foot[i], Vector3(0.025, 0.09, 0.02), Vector3(ex, 0.03, -0.14), shoe, Vector3(0.3, 0, ex * 4.0))
+			_sph(foot[i], 0.025, Vector3(0, 0.0, -0.18), Color(0.95, 0.4, 0.5), 5)
 		if daron:
 			# chaussettes blanches dans les claquettes
 			_cyl(shin[i], leg_r * 0.75, leg_r * 0.75, 0.08, Vector3(0, -shin_l + 0.04, 0), Color(0.95, 0.95, 0.93), 7)
@@ -277,7 +289,7 @@ func _build() -> void:
 
 	if daron:
 		# moustache + casquette de supporter
-		_box(head, Vector3(hr * 0.75, 0.04, 0.05), Vector3(0, hc - 0.055, -hr * 0.93), Color(0.28, 0.18, 0.1))
+		_mustache(hr, hc, int(outfit.get("mustache", 0)))
 		var capc := top.darkened(0.25)
 		_sph(head, hr * 1.08, Vector3(0, hc + 0.075, 0.01), capc, 9, Vector3(1.0, 0.72, 1.0))
 		_box(head, Vector3(hr * 1.2, 0.025, hr * 0.85), Vector3(0, hc + 0.07, -hr * 1.1), capc, Vector3(0.12, 0, 0))
@@ -371,6 +383,31 @@ func _merge_joints() -> void:
 			if c is Node3D and not (c is MeshInstance3D) and not (c is Light3D) and c.get_child_count() > 0 and not joints.has(c) and not brows.has(c):
 				HidingSpot._merge_children(c, keep)
 		HidingSpot._merge_children(j, keep)
+
+
+func _mustache(hr: float, hc: float, style: int) -> void:
+	var mc := Color(0.28, 0.18, 0.1)
+	var y := hc - 0.055
+	var z := -hr * 0.93
+	match style:
+		4:
+			return  # rasé de près
+		1:
+			# guidon : pointes relevées
+			_box(head, Vector3(hr * 0.7, 0.035, 0.05), Vector3(0, y, z), mc)
+			for sx in [-1.0, 1.0]:
+				_box(head, Vector3(hr * 0.3, 0.025, 0.04), Vector3(sx * hr * 0.45, y + 0.025, z + 0.01), mc, Vector3(0, 0, sx * 0.9))
+		2:
+			# fer à cheval : descend de chaque côté de la bouche
+			_box(head, Vector3(hr * 0.75, 0.04, 0.05), Vector3(0, y, z), mc)
+			for sx in [-1.0, 1.0]:
+				_box(head, Vector3(0.035, 0.1, 0.045), Vector3(sx * hr * 0.36, y - 0.05, z + 0.015), mc)
+		3:
+			# barbe de supporter
+			_box(head, Vector3(hr * 0.75, 0.04, 0.05), Vector3(0, y, z), mc)
+			_sph(head, hr * 0.62, Vector3(0, hc - 0.13, -hr * 0.55), mc, 7, Vector3(1.15, 0.8, 0.85))
+		_:
+			_box(head, Vector3(hr * 0.75, 0.04, 0.05), Vector3(0, y, z), mc)
 
 
 static var _glow_m: StandardMaterial3D

@@ -219,3 +219,117 @@ static func power() -> AudioStreamWAV:
 		ph += (300.0 + 900.0 * t) / RATE
 		b[i] = (sin(TAU * ph) * 0.4 + sin(TAU * ph * 1.5) * 0.2) * sin(PI * t / 0.8)
 	return _make(b)
+
+
+## Sonnette « ding-dong ».
+static func doorbell() -> AudioStreamWAV:
+	var b := _buf(1.6)
+	for i in b.size():
+		var t := float(i) / RATE
+		var v := 0.0
+		if t < 0.7:
+			v = (sin(TAU * 784.0 * t) + 0.4 * sin(TAU * 1568.0 * t)) * exp(-t * 3.0)
+		var t2 := t - 0.6
+		if t2 > 0.0:
+			v += (sin(TAU * 622.3 * t2) + 0.4 * sin(TAU * 1244.6 * t2)) * exp(-t2 * 2.5)
+		b[i] = v * 0.35
+	return _make(b)
+
+
+## Téléphone qui sonne (en boucle).
+static func phone_ring() -> AudioStreamWAV:
+	var b := _buf(2.0)
+	for i in b.size():
+		var t := float(i) / RATE
+		var gate := 1.0 if t < 1.0 and fmod(t, 0.1) < 0.05 else 0.0
+		b[i] = (sin(TAU * 1300.0 * t) * 0.5 + sin(TAU * 1700.0 * t) * 0.4) * gate * 0.3
+	return _make(b, true)
+
+
+## Chien qui aboie au loin (en boucle).
+static func dog_bark() -> AudioStreamWAV:
+	var b := _buf(1.8)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 55
+	var lp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var v := 0.0
+		for start in [0.0, 0.32, 1.05]:
+			var dt: float = t - start
+			if dt >= 0.0 and dt < 0.2:
+				lp = lerpf(lp, rng.randf_range(-1.0, 1.0), 0.35)
+				var f := 420.0 - dt * 900.0
+				v += (signf(sin(TAU * f * dt)) * 0.35 + lp * 0.6) * sin(PI * dt / 0.2)
+		b[i] = v * 0.45
+	return _make(b, true)
+
+
+## Coupure de courant (le courant qui tombe).
+static func power_down() -> AudioStreamWAV:
+	var b := _buf(1.2)
+	var ph := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		ph += (120.0 * exp(-t * 2.5) + 20.0) / RATE
+		b[i] = (sin(TAU * ph) * 0.5 + signf(sin(TAU * ph * 2.0)) * 0.15) * exp(-t * 1.8) * 0.6
+	return _make(b)
+
+
+## Craquement de glace (bière glacée).
+static func ice() -> AudioStreamWAV:
+	var b := _buf(0.5)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 66
+	for i in b.size():
+		var t := float(i) / RATE
+		var crack := rng.randf_range(-1.0, 1.0) * (1.0 if rng.randf() < 0.08 else 0.15)
+		b[i] = (crack * 0.5 + sin(TAU * 2600.0 * t) * 0.15) * exp(-t * 6.0)
+	return _make(b)
+
+
+## Chasse d'eau.
+static func flush() -> AudioStreamWAV:
+	var b := _buf(1.6)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 77
+	var lp := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		lp = lerpf(lp, rng.randf_range(-1.0, 1.0), 0.08)
+		b[i] = lp * 1.4 * sin(PI * minf(t / 1.6, 1.0)) * (0.7 + 0.3 * sin(TAU * 3.0 * t))
+	return _make(b)
+
+
+## Petite fanfare de succès débloqué.
+static func achievement() -> AudioStreamWAV:
+	var b := _buf(0.9)
+	var notes: Array[float] = [523.3, 659.3, 784.0, 1046.5]
+	for i in b.size():
+		var t := float(i) / RATE
+		var k := mini(int(t / 0.12), notes.size() - 1)
+		var lt := t - k * 0.12
+		b[i] = (sin(TAU * notes[k] * t) * 0.35 + sin(TAU * notes[k] * 2.0 * t) * 0.1) * exp(-lt * (3.0 if k == notes.size() - 1 else 9.0))
+	return _make(b)
+
+
+## Foule du match à la télé (en boucle) : rumeur + vagues d'enthousiasme.
+static func crowd() -> AudioStreamWAV:
+	var b := _buf(6.0)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 88
+	var lp := 0.0
+	var lp2 := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		lp = lerpf(lp, rng.randf_range(-1.0, 1.0), 0.06)
+		lp2 = lerpf(lp2, lp, 0.3)
+		var swell := 0.55 + 0.25 * sin(TAU * t / 6.0) + 0.2 * maxf(0.0, sin(TAU * t / 3.0 + 1.0))
+		b[i] = lp2 * 2.2 * swell
+	# fondu pour une boucle sans clic
+	var f := int(0.05 * RATE)
+	for i in f:
+		var k := float(i) / f
+		b[i] *= k
+		b[b.size() - 1 - i] *= k
+	return _make(b, true)

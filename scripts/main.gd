@@ -10,6 +10,8 @@ const SFX = preload("res://scripts/sfx.gd")
 const HidingSpot = preload("res://scripts/hiding_spot.gd")
 const Extras = preload("res://scripts/extras.gd")
 const RemotePlayer = preload("res://scripts/remote_player.gd")
+const Director = preload("res://scripts/director.gd")
+const PhotoMode = preload("res://scripts/photo_mode.gd")
 
 enum GS { TITLE, INTRO, PLAYING, PAUSED, JUMPSCARE, CAUGHT, WON, GAME_OVER }
 
@@ -21,6 +23,9 @@ var hud: Hud
 var menu: Menu
 var wives: Array[Wife] = []
 var extras: Extras
+var director: Director
+var photo: PhotoMode
+var round_type := ""
 
 # ---- multijoueur
 var puppets: Dictionary = {}      # id réseau -> RemotePlayer
@@ -93,6 +98,14 @@ func _ready() -> void:
 	add_child(hud)
 	extras.setup(self, level, player, hud)
 	player.interacted.connect(extras.on_interact)
+	director = Director.new()
+	director.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(director)
+	director.setup(self, level, player, hud)
+	photo = PhotoMode.new()
+	add_child(photo)
+	photo.setup(self)
+	_build_crowd()
 
 	menu = Menu.new()
 	add_child(menu)
@@ -236,6 +249,9 @@ func _on_play() -> void:
 			Settings.save_settings()
 	score = 0
 	extras.reset_run()
+	var sp := Progress.start_perk()
+	if sp != "" and not Net.is_online():
+		extras.perks.append(sp)
 	total_beers = 0
 	run_time = 0.0
 	menu.hide_all()
@@ -259,7 +275,7 @@ func _on_solo() -> void:
 	if Net.is_online():
 		Net.close()
 	_clear_puppets()
-	_set_map(OS.get_cmdline_user_args().has("grande"))
+	_set_map(OS.get_cmdline_user_args().has("grande") or Progress.solo_big_map())
 	_on_play()
 
 
@@ -290,6 +306,15 @@ func _show_intro() -> void:
 	if Net.is_online():
 		chips.append(["team", "%d darons" % Net.players.size()])
 	var lines: Array = []
+	var rt := Director.round_type_for(round_num)
+	if rt != "" and not _tutorial_round():
+		var td: Dictionary = Director.TYPES[rt]
+		chips.insert(0, [td["icon"], str(td["name"])])
+		if rt == "or":
+			chips[1] = ["beer", "1 bière en or"]
+		lines.append([td["icon"], "ROUND SPÉCIAL — %s : %s" % [td["name"], td["desc"]], Color(1, 0.85, 0.4)])
+	if round_num == 3:
+		lines.append(["alert", "À partir de maintenant, il peut se passer des choses : livreur, téléphone, chien du voisin, coupure de courant..."])
 	if round_num == 1:
 		lines.append(["eye", "Elle patrouille dans la maison. Si elle te repère : cours, ou cache-toi dans une armoire, un placard ou sous un lit."])
 		if _tutorial_round():
@@ -330,6 +355,8 @@ func _mil_round() -> int:
 
 
 func _beers_for_round(r: int) -> int:
+	if Director.round_type_for(r) == "or":
+		return 1
 	# 3 bières aux deux premiers rounds, puis environ une de plus par round (12 max)
 	var n := clampi(3 + int((r - 1) * 0.8), 3, 12)
 	if Net.is_online() and Net.players.size() > 1:
@@ -348,7 +375,7 @@ func _next_unlock(r: int) -> String:
 
 func _time_for_round(r: int) -> float:
 	# 5 minutes au début, puis un peu moins à chaque round (3 min 30 minimum)
-	return maxf(210.0, 300.0 - 8.0 * (r - 1))
+	return maxf(210.0, 300.0 - 8.0 * (r - 1)) * Director.time_mult(Director.round_type_for(r))
 
 
 # ---------------------------------------------------------------- round
@@ -356,17 +383,24 @@ func _time_for_round(r: int) -> float:
 ## Hôte / solo : tirage du round (bières, femmes, objets, bébé) — envoyé tel quel aux clients.
 func _make_round_data() -> Dictionary:
 	level.reset_spots()
-	level.hide_beers(_beers_for_round(round_num))
+	var rtype := Director.round_type_for(round_num) if not _tutorial_round() else ""
+	if rtype == "or":
+		level.hide_golden()
+	else:
+		level.hide_beers(_beers_for_round(round_num))
 	var beer_idx: Array = []
+	var golden := -1
 	for i in level.spots.size():
 		if level.spots[i].has_beer:
 			beer_idx.append(i)
+			if level.spots[i].golden:
+				golden = i
 	var wd: Array = []
 	var r1 := level.random_room(["salon"])
 	wd.append([false, level.room_center(r1)])
 	if round_num >= _mil_round():
 		wd.append([true, level.room_center(level.random_room(["salon", r1]))])
-	return {"round": round_num, "beers": beer_idx, "wives": wd, "time": _time_for_round(round_num), "extras": extras.plan_round(round_num)}
+	return {"round": round_num, "beers": beer_idx, "wives": wd, "time": _time_for_round(round_num), "extras": extras.plan_round(round_num), "type": rtype, "golden": golden}
 
 
 func _begin_round(d: Dictionary) -> void:
@@ -375,6 +409,10 @@ func _begin_round(d: Dictionary) -> void:
 	level.reset_spots()
 	for i in d["beers"]:
 		level.spots[int(i)].has_beer = true
+	var gi := int(d.get("golden", -1))
+	if gi >= 0 and gi < level.spots.size():
+		level.spots[gi].golden = true
+	round_type = str(d.get("type", ""))
 	beers_total = d["beers"].size()
 	beers_found = 0
 	_counted.clear()
@@ -436,11 +474,17 @@ func _begin_round(d: Dictionary) -> void:
 	hud.set_lives(0)
 	_tuto = -1
 	hud.hide_tutorial()
+	director.start_round(round_num, round_type, _tutorial_round())
 	if _tutorial_round():
 		_start_tutorial()
 	_update_team_label()
 	hud.set_beers(beers_found, beers_total)
-	hud.flash_msg("Trouve les %d bières !" % beers_total, Color(1, 0.85, 0.3))
+	if round_type == "or":
+		hud.flash_msg("Trouve LA BIÈRE EN OR !", Color(1, 0.85, 0.2))
+	else:
+		hud.flash_msg("Trouve les %d bières !" % beers_total, Color(1, 0.85, 0.3))
+	if _crowd:
+		_crowd.play()
 
 
 func _spawn_wife(mil: bool, pos: Vector3) -> Wife:
@@ -546,6 +590,8 @@ func _clear_wives() -> void:
 # ---------------------------------------------------------------- boucle
 
 func _process(delta: float) -> void:
+	if photo and photo.active:
+		return
 	_vitrine_step(delta)
 	if _bench_on:
 		_bench_step(delta)
@@ -645,18 +691,25 @@ func _update_playing(delta: float) -> void:
 		_heart_pulse = 1.0
 	hud.set_danger(_danger, _heart_pulse)
 	extras.update(delta)
+	if _tuto < 0 and not _local_dead:
+		director.update(delta, Net.is_host())
+	if Input.is_action_just_pressed("photo") and not Net.is_online() and _tuto < 0 and Engine.get_process_frames() > photo.left_frame + 1:
+		photo.enter()
+		return
 	hud.set_round(round_num, score)
 
 	if not Net.is_host():
 		return
 	if beers_found >= beers_total and _team_on_couch():
 		if Net.is_online():
-			var bonus := int(time_left) * 10
+			var bonus := int(time_left) * 10 * (2 if round_type == "chrono" else 1)
 			_net_round_won.rpc(score + beers_total * 100 + bonus + 250 * round_num, bonus)
 		else:
 			_round_won()
 		return
 
+	if time_left <= 0.0 and director.on_time_up():
+		return
 	if time_left <= 0.0:
 		var t_title := "COUP DE SIFFLET !"
 		var t_body := "La deuxième mi-temps a commencé... et toi t'es toujours en train de fouiller la maison."
@@ -670,6 +723,8 @@ func _on_searched(spot: Node, found: bool) -> void:
 	var hs := spot as HidingSpot
 	_tuto_searched = true
 	extras.on_searched(hs, found)
+	if found:
+		director.on_beer_found(hs)
 	if Net.is_online():
 		var idx := level.spots.find(hs)
 		if found:
@@ -758,12 +813,20 @@ func _on_caught(w: Wife) -> void:
 	fwd = fwd.normalized()
 	w.global_position = player.global_position + fwd * 0.75
 	w.look_at(Vector3(player.global_position.x, w.global_position.y, player.global_position.z), Vector3.UP)
-	w.jumpscare_pose()
-	player.look_at_point(w.head_position() - Vector3(0, 0.05, 0))
-	player.fov_override = 42.0
-	snd_scream.play()
-	hud.red_flash()
-	hud.set_danger(1.0, 1.0)
+	if Settings.no_jumpscare:
+		# accessibilité : pas de visage en gros plan ni de cri, juste un fondu
+		w.visible = false
+		hud.set_danger(0.6, 0.0)
+	else:
+		w.jumpscare_pose()
+		player.look_at_point(w.head_position() - Vector3(0, 0.05, 0))
+		player.fov_override = 42.0
+		snd_scream.play()
+		hud.red_flash()
+		hud.set_danger(1.0, 1.0)
+		# ralenti dramatique sur l'attrape
+		Engine.time_scale = 0.3
+		get_tree().create_timer(0.9, true, false, true).timeout.connect(func(): Engine.time_scale = 1.0)
 	var who := w.speaker_name()
 	var body := ("%s a ouvert ta cachette... et t'a trouvé." if was_hidden else "%s t'a attrapé en pleine chasse au trésor.") % who
 	get_tree().create_timer(1.6).timeout.connect(_fail.bind("GRILLÉ !", body, true))
@@ -779,6 +842,11 @@ func _fail(title: String, body: String, from_jumpscare: bool = false) -> void:
 	_tuto = -1
 	hud.hide_tutorial()
 	extras.end_round()
+	director.end_round()
+	if _crowd:
+		_crowd.stop()
+	Engine.time_scale = 1.0
+	Progress.add_stat("parties")
 	player.force_unhide()
 	player.enabled = false
 	player.fov_override = -1.0
@@ -816,12 +884,18 @@ func _fail(title: String, body: String, from_jumpscare: bool = false) -> void:
 
 
 func _round_won() -> void:
-	var bonus := int(time_left) * 10
+	var bonus := int(time_left) * 10 * (2 if round_type == "chrono" else 1)
+	if round_type == "or":
+		bonus += 1500
 	score += beers_total * 100 + bonus + 250 * round_num
 	_round_won_screen(bonus)
 
 
 func _round_won_screen(bonus: int) -> void:
+	var caps := director.on_round_won(beers_total, Net.is_online(), not extras.obj.is_empty() and extras.obj.get("done", false))
+	director.end_round()
+	if _crowd:
+		_crowd.stop()
 	gs = GS.WON
 	_tuto = -1
 	hud.hide_tutorial()
@@ -836,7 +910,7 @@ func _round_won_screen(bonus: int) -> void:
 	hud.set_gameplay_visible(false)
 	hud.set_danger(0.0, 0.0)
 	hud.show_overlay("SANTÉ !",
-		"Toutes les bières sont sur la table basse et le match reprend.\n\nBières : %d x 100\nBonus temps : %d\nBonus round : %d\n\nScore : %d" % [beers_total, bonus, 250 * round_num, score],
+		"Toutes les bières sont sur la table basse et le match reprend.\n\nBières : %d x 100\nBonus temps : %d\nBonus round : %d\n\nScore : %d\n\n+%d capsules  (total : %d)" % [beers_total, bonus, 250 * round_num, score, caps, Progress.capsules],
 		_confirm_hint("Appuie sur ENTRÉE pour la mi-temps suivante", "Appuie sur ENTRÉE pour la mi-temps suivante (toute l'équipe)"))
 
 
@@ -977,6 +1051,7 @@ func _build_puppets() -> void:
 		pup.name = "Daron%d" % id
 		pup.level = level
 		pup.display_name = Net.player_name(id)
+		pup.outfit = Net.outfit_of(id)
 		pup.process_mode = Node.PROCESS_MODE_PAUSABLE
 		add_child(pup)
 		level.set_layers(pup, 3)
@@ -1380,6 +1455,9 @@ func _set_map(big: bool) -> void:
 	level.player_ref = player
 	player.aimed_spot = null
 	extras.level = level
+	if director:
+		director.set_level(level)
+	_place_crowd()
 	for id in puppets:
 		puppets[id].level = level
 
@@ -1761,3 +1839,44 @@ func _bench_finish() -> void:
 			f.store_string(txt)
 	print(txt)
 	Reporter.clean_quit()
+
+
+# ---------------------------------------------------------------- événements aléatoires
+
+## Hôte / solo : lance ou arrête un événement chez tout le monde.
+func is_playing() -> bool:
+	return gs == GS.PLAYING
+
+
+func trigger_event(kind: String, on: bool) -> void:
+	if Net.is_online():
+		_net_event.rpc(kind, on)
+	else:
+		director.apply_event(kind, on, true)
+
+
+@rpc("authority", "call_local", "reliable")
+func _net_event(kind: String, on: bool) -> void:
+	director.apply_event(kind, on, Net.is_host())
+
+
+# ---------------------------------------------------------------- ambiance : le match à la télé
+
+var _crowd: AudioStreamPlayer3D
+
+
+func _build_crowd() -> void:
+	_crowd = AudioStreamPlayer3D.new()
+	_crowd.stream = SFX.crowd()
+	_crowd.bus = &"Ambiance"
+	_crowd.unit_size = 4.0
+	_crowd.max_distance = 30.0
+	_crowd.volume_db = -4.0
+	_crowd.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(_crowd)
+	_place_crowd()
+
+
+func _place_crowd() -> void:
+	if _crowd and level and level.tv_glow:
+		_crowd.global_position = level.tv_glow.global_position

@@ -215,3 +215,47 @@ static func ambient_motes(parent: Node3D, rect: Rect2, base_y: float, height: fl
 	parent.add_child(p)
 	p.emitting = true
 	return p
+
+
+static func _burst(parent: Node3D, pos: Vector3, amount: int, col_a: Color, col_b: Color, vel: Vector2, grav: float, size: float, life: float, local := true) -> CPUParticles3D:
+	_init_mats()
+	var p := CPUParticles3D.new()
+	p.amount = amount
+	p.lifetime = life
+	p.explosiveness = 0.85
+	p.local_coords = false
+	p.direction = Vector3(0, 1, 0)
+	p.spread = 70.0
+	p.initial_velocity_min = vel.x
+	p.initial_velocity_max = vel.y
+	p.gravity = Vector3(0, grav, 0)
+	p.scale_amount_min = 0.5
+	p.scale_amount_max = 1.0
+	p.scale_amount_curve = _fade
+	p.mesh = _sphere(size, 5)
+	p.material_override = _foam_mat
+	var g := Gradient.new()
+	g.set_color(0, col_a)
+	g.set_color(1, col_b)
+	p.color_ramp = g
+	parent.add_child(p)
+	if local:
+		p.position = pos
+	else:
+		p.global_position = pos
+	p.one_shot = true
+	p.emitting = true
+	p.finished.connect(p.queue_free)
+	return p
+
+
+## Givre et éclats de glace (bière glacée).
+static func frost_burst(can: Node3D) -> void:
+	_burst(can, Vector3.ZERO, 28, Color(0.85, 0.95, 1.0, 0.95), Color(0.6, 0.85, 1.0, 0.0), Vector2(0.6, 1.6), -2.0, 0.02, 0.9)
+
+
+## Éclaboussures d'eau (chasse d'eau).
+static func splash(parent: Node, pos: Vector3) -> void:
+	if parent == null:
+		return
+	_burst(parent, pos, 30, Color(0.55, 0.8, 1.0, 0.85), Color(0.4, 0.7, 1.0, 0.0), Vector2(1.2, 2.4), -9.0, 0.025, 0.8, false)

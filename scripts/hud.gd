@@ -556,16 +556,18 @@ func set_stamina(v: float, exhausted: bool) -> void:
 
 func set_alert(suspicion: float, chasing: bool) -> void:
 	alert_row.visible = chasing or suspicion > 0.05
+	var cb := Settings.colorblind
 	if chasing:
 		lbl_alert.text = "COURS !"
 		bar_alert.value = 1.0
-		bar_alert.modulate = Color(1, 0.25, 0.2)
-		lbl_alert.add_theme_color_override("font_color", Color(1, 0.3, 0.25))
-		alert_icon.modulate = Color(1, 0.4, 0.35)
+		var cc := Color(0.95, 0.3, 1.0) if cb else Color(1, 0.25, 0.2)
+		bar_alert.modulate = cc
+		lbl_alert.add_theme_color_override("font_color", cc)
+		alert_icon.modulate = cc
 	else:
 		lbl_alert.text = "Elle se doute..." if suspicion > 0.5 else "Hmm ?"
 		bar_alert.value = suspicion
-		var c := Color(1, 1, 0.4).lerp(Color(1, 0.55, 0.1), suspicion)
+		var c := (Color(0.45, 0.8, 1.0).lerp(Color(1, 0.65, 0.1), suspicion)) if cb else Color(1, 1, 0.4).lerp(Color(1, 0.55, 0.1), suspicion)
 		bar_alert.modulate = c
 		lbl_alert.add_theme_color_override("font_color", c)
 		alert_icon.modulate = Color.WHITE
@@ -579,6 +581,9 @@ func flash_msg(text: String, color: Color = Color.WHITE, duration: float = 2.5) 
 
 
 func subtitle(text: String) -> void:
+	if not Settings.subtitles:
+		return
+	lbl_sub.add_theme_font_size_override("font_size", int(22 * Settings.text_scale))
 	lbl_sub.text = text
 	lbl_sub.modulate.a = 1.0
 	_sub_timer = 3.0
@@ -686,3 +691,52 @@ func show_tutorial(icon: String, step: int, total: int, text: String, skip_hint:
 
 func hide_tutorial() -> void:
 	tuto_panel.visible = false
+
+
+# ---------------------------------------------------------------- notifications (succès, capsules)
+
+var _toasts: Array = []
+
+
+func toast(icon: String, title: String, text: String) -> void:
+	var pc := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.08, 0.07, 0.12, 0.92)
+	sb.set_corner_radius_all(14)
+	sb.set_border_width_all(2)
+	sb.border_color = Color(1.0, 0.8, 0.3)
+	sb.content_margin_left = 14
+	sb.content_margin_right = 18
+	sb.content_margin_top = 10
+	sb.content_margin_bottom = 10
+	pc.add_theme_stylebox_override("panel", sb)
+	pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 12)
+	pc.add_child(hb)
+	_icon(hb, icon, 42)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 0)
+	hb.add_child(v)
+	var t := Label.new()
+	t.text = title
+	t.add_theme_font_size_override("font_size", 20)
+	t.add_theme_color_override("font_color", Color(1.0, 0.85, 0.35))
+	v.add_child(t)
+	var d := Label.new()
+	d.text = text
+	d.add_theme_font_size_override("font_size", 16)
+	d.add_theme_color_override("font_color", Color(0.9, 0.9, 0.95))
+	v.add_child(d)
+	root.add_child(pc)
+	pc.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	pc.position = Vector2(get_viewport().get_visible_rect().size.x + 20, 150 + _toasts.size() * 82)
+	_toasts.append(pc)
+	var target_x := get_viewport().get_visible_rect().size.x - 430
+	var tw := pc.create_tween()
+	tw.tween_property(pc, "position:x", target_x, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(3.5)
+	tw.tween_property(pc, "modulate:a", 0.0, 0.5)
+	tw.tween_callback(func():
+		_toasts.erase(pc)
+		pc.queue_free())

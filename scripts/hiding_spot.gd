@@ -11,6 +11,10 @@ var display_name: String = "le meuble"
 var search_time: float = 1.2
 var has_beer: bool = false
 var searched: bool = false
+## Cachette spéciale : "froid" (frigo, congélateur) ou "chasse" (chasse d'eau)
+var special := ""
+## La bière en or du round « bière unique »
+var golden := false
 var size: Vector3 = Vector3.ONE
 
 var vis: Node3D
@@ -76,6 +80,7 @@ func _apply_open(t: float) -> void:
 
 func reset_spot() -> void:
 	has_beer = false
+	golden = false
 	searched = false
 	_open_t = 0.0
 	_open_target = 0.0
@@ -283,15 +288,23 @@ func play_found_fx(target: Node3D) -> void:
 	var start := global_transform * Vector3(0, size.y * 0.6, size.z * 0.5 + 0.15)
 	can.global_position = start
 	can.scale = Vector3.ONE * 1.6
-	MU.cyl(can, 0.033, 0.12, Vector3.ZERO, Color(0.9, 0.7, 0.15), -1.0, 12)
-	MU.cyl(can, 0.034, 0.045, Vector3.ZERO, Color(0.75, 0.12, 0.1), -1.0, 12)
+	var body_col := Color(1.0, 0.82, 0.2) if golden else (Color(0.75, 0.9, 1.0) if special == "froid" else Color(0.9, 0.7, 0.15))
+	var band_col := Color(1.0, 0.95, 0.6) if golden else Color(0.75, 0.12, 0.1)
+	var cm := MU.cyl(can, 0.033, 0.12, Vector3.ZERO, body_col, -1.0, 12)
+	if golden:
+		cm.material_override = MU.mat(body_col, 0.25, 1.2)
+	MU.cyl(can, 0.034, 0.045, Vector3.ZERO, band_col, -1.0, 12)
 	MU.cyl(can, 0.026, 0.012, Vector3(0, 0.065, 0), Color(0.8, 0.8, 0.82), -1.0, 12)
+	if special == "froid":
+		FX.frost_burst(can)
+	elif special == "chasse":
+		FX.splash(get_tree().current_scene, start)
 	# mousse qui déborde + jet de mousse à l'ouverture (« pschitt »)
 	FX.foam_cap(can, 0.07, 0.034)
 	FX.beer_foam(can, Vector3(0, 0.08, 0), 30)
 	var glow := OmniLight3D.new()
 	glow.light_color = Color(1.0, 0.8, 0.3)
-	glow.light_energy = 2.5
+	glow.light_energy = 6.0 if golden else 2.5
 	glow.omni_range = 1.5
 	can.add_child(glow)
 	var sparkle := _sparkles()

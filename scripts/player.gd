@@ -45,6 +45,7 @@ var hand: Node3D
 var body: Rig
 var belt: Node3D
 var _belt_slots: Array[Node3D] = []
+var _sleeves: Array[MeshInstance3D] = []
 var _stash_arm: Node3D
 var _stash_tw: Tween
 var _bob_t := 0.0
@@ -101,6 +102,7 @@ func _ready() -> void:
 	_arm_r = _make_arm(1.0)
 	_build_belt()
 	_stash_arm = _make_arm(1.0)
+	Progress.outfit_changed.connect(refresh_outfit)
 
 
 func _make_arm(side: float) -> Node3D:
@@ -110,7 +112,8 @@ func _make_arm(side: float) -> Node3D:
 	arm.visible = false
 	camera.add_child(arm)
 	var skin := Color(0.92, 0.72, 0.58)
-	var sleeve := MU.cyl(arm, 0.05, 0.16, Vector3(0, 0, 0.02), Color(0.3, 0.6, 0.85), 0.055, 10)
+	var sleeve := MU.cyl(arm, 0.05, 0.16, Vector3(0, 0, 0.02), Progress.outfit()["shirt"], 0.055, 10)
+	_sleeves.append(sleeve)
 	sleeve.rotation.x = PI * 0.5
 	var fore := MU.cyl(arm, 0.035, 0.28, Vector3(0, 0, -0.18), skin, 0.042, 10)
 	fore.rotation.x = PI * 0.5
@@ -526,7 +529,7 @@ func _build_belt() -> void:
 	body = Rig.new()
 	body.name = "Corps"
 	add_child(body)
-	body.setup(Rig.K.DARON, Color(0.3, 0.6, 0.85), true)
+	body.setup(Rig.K.DARON, Color(0.3, 0.6, 0.85), true, Progress.outfit())
 	body.position.z = 0.13
 	body.neck.visible = false
 	for u in body.upper:
@@ -562,6 +565,38 @@ func _build_belt() -> void:
 	# boucle dorée
 	var buckle := MU.box(belt, Vector3(0.1, 0.07, 0.02), Vector3(0, by, -0.05 - 0.268), Color(0.95, 0.78, 0.3), 0.3)
 	buckle.rotation.x = -0.3
+
+
+## Tenue changée dans la boutique : on reconstruit le corps (en gardant les canettes rangées).
+func refresh_outfit() -> void:
+	var shirt: Color = Progress.outfit()["shirt"]
+	for sl in _sleeves:
+		if is_instance_valid(sl):
+			sl.material_override = MU.mat(shirt)
+	if body:
+		remove_child(body)
+		body.queue_free()
+	body = null
+	_belt_slots.clear()
+	_build_belt()
+	level_layers_hint()
+	for i in mini(beer_count, _belt_slots.size()):
+		var can := _make_can()
+		can.name = "can"
+		_belt_slots[i].add_child(can)
+
+
+## Le corps doit être sur les deux calques de rendu (rez-de-chaussée et étage).
+func level_layers_hint() -> void:
+	if body:
+		_set_layers_rec(body, 3)
+
+
+func _set_layers_rec(n: Node, mask: int) -> void:
+	if n is VisualInstance3D:
+		(n as VisualInstance3D).layers = mask
+	for c in n.get_children():
+		_set_layers_rec(c, mask)
 
 
 func _no_shadow(n: Node) -> void:

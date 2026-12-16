@@ -469,6 +469,7 @@ func _plan_baby() -> Dictionary:
 
 
 func _on_baby_stolen(_b) -> void:
+	Progress.add_stat("tututes")
 	hud.flash_msg("Le bébé hurle ! Sa mère va rappliquer... file !", Color(1.0, 0.6, 0.3), 2.8)
 	_obj_event("tutute")
 	if Net.is_online():
@@ -641,6 +642,10 @@ func _new_objective(r: int) -> Dictionary:
 		pool.append("tutute")
 	if r % 5 == 0 or not inventory.is_empty():
 		pool.append("objet")
+	if load("res://scripts/director.gd").round_type_for(r) == "or":
+		# une seule bière ce round : pas d'objectif « X bières »
+		pool.erase("discret")
+		pool.erase("accroupi")
 	var o := {"type": str(pool.pick_random()), "progress": 0, "target": 1, "done": false, "room": ""}
 	match o["type"]:
 		"fouille":
@@ -732,4 +737,5 @@ func on_chase_started() -> void:
 
 
 func on_lost_player() -> void:
+	Progress.add_stat("evasions")
 	_obj_event("semer")

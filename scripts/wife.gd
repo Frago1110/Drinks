@@ -33,6 +33,8 @@ const LINES_WIFE := {
 	"comfort": ["Là, là... chuuut...", "Fais dodo, mon cœur...", "Voilà ta tutute, mon chéri."],
 	"item": ["C'est quoi ce boucan ?!", "Qui a mis ça là ?", "Encore un de tes gadgets !"],
 	"item_done": ["Bon, c'est réglé.", "Pfff... n'importe quoi.", "Je vais finir par devenir folle."],
+	"livreur": ["J'arrive ! C'est sûrement mon colis !", "Oui oui, j'arrive !", "Encore un de tes achats en ligne ?"],
+	"telephone": ["Allô ? Ah, maman !", "Allô Josiane ? Tu ne devineras jamais...", "Oui... oui... non mais attends..."],
 }
 
 const LINES_MIL := {
@@ -49,6 +51,8 @@ const LINES_MIL := {
 	"comfort": ["Mamie est là...", "Chuuut, mon ange..."],
 	"item": ["Quel vacarme !", "Qu'est-ce que c'est que ce machin ?"],
 	"item_done": ["Voilà, silence.", "Ces jeunes, alors..."],
+	"livreur": ["Qui sonne à cette heure-ci ?", "J'y vais, ma fille !"],
+	"telephone": ["Allô ? Parlez plus fort !", "Allô, c'est le docteur ?"],
 }
 
 var is_mother_in_law := false
@@ -156,7 +160,7 @@ func _build_model() -> void:
 
 	_bubble = Label3D.new()
 	_bubble.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	_bubble.font_size = 40
+	_bubble.font_size = int(40 * Settings.text_scale)
 	_bubble.pixel_size = 0.004
 	_bubble.outline_size = 12
 	_bubble.position = Vector3(0, 2.35, 0)
