@@ -25,6 +25,10 @@ common/physics_ticks_per_second=60
 [rendering]
 
 anti_aliasing/quality/msaa_3d=2
+occlusion_culling/use_occlusion_culling=true
+lights_and_shadows/positional_shadow/atlas_size=2048
+environment/ssil/half_size=true
+environment/ssao/half_size=true
 
 [debug]
 
