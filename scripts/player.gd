@@ -8,6 +8,7 @@ signal interacted(obj: Node)
 
 const MU = preload("res://scripts/mesh_util.gd")
 const FX = preload("res://scripts/fx.gd")
+const Rig = preload("res://scripts/character_rig.gd")
 const HidingSpot = preload("res://scripts/hiding_spot.gd")
 
 const WALK_SPEED := 3.4
@@ -40,7 +41,8 @@ var ghost := false
 var inf_stamina := false
 var noise_mult := 1.0
 var hand: Node3D
-## Ceinture à bières autour de la taille (visible en regardant vers le bas)
+## Corps du daron (ventre, jambes, ceinture à bières) visible en regardant vers le bas
+var body: Rig
 var belt: Node3D
 var _belt_slots: Array[Node3D] = []
 var _stash_arm: Node3D
@@ -223,9 +225,6 @@ func _physics_process(delta: float) -> void:
 	var amp := minf(hspeed / WALK_SPEED, 1.6)
 	head.position.y = _eye_h + sin(_bob_t * 2.0) * 0.035 * amp
 	head.position.x = cos(_bob_t) * 0.025 * amp
-	if belt:
-		belt.position.y = _eye_h - 0.64 + sin(_bob_t * 2.0) * 0.012 * amp
-		belt.visible = hidden_in == null
 
 	_update_search(delta)
 	_update_arms(delta)
@@ -522,32 +521,69 @@ func _make_can() -> Node3D:
 
 
 func _build_belt() -> void:
-	belt = Node3D.new()
-	belt.position = Vector3(0, STAND_EYE - 0.64, 0)
-	add_child(belt)
+	# Le corps complet du daron (même modèle que les autres joueurs), sans la tête ni les bras :
+	# la caméra est dans sa tête et les bras de la vue sont gérés à part.
+	body = Rig.new()
+	body.name = "Corps"
+	add_child(body)
+	body.setup(Rig.K.DARON, Color(0.3, 0.6, 0.85), true)
+	body.position.z = 0.13
+	body.neck.visible = false
+	for u in body.upper:
+		u.visible = false
+	_no_shadow(body)
+	belt = body.spine
+	# ceinture qui fait le tour du ventre + passants : on remplit à partir de la boucle,
+	# alternativement à droite et à gauche
 	var leather := Color(0.36, 0.22, 0.12)
-	var ring := MeshInstance3D.new()
+	var by := 0.1
+	var strap := MeshInstance3D.new()
 	var tor := TorusMesh.new()
-	tor.inner_radius = 0.3
-	tor.outer_radius = 0.34
-	tor.rings = 24
-	tor.ring_segments = 6
-	ring.mesh = tor
-	ring.scale = Vector3(1, 2.2, 1)
-	ring.material_override = MU.mat(leather, 0.7)
-	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	belt.add_child(ring)
-	# boucle de ceinture
-	MU.box(belt, Vector3(0.1, 0.075, 0.02), Vector3(0, 0, -0.345), Color(0.95, 0.78, 0.3), 0.3)
-	MU.box(belt, Vector3(0.06, 0.04, 0.022), Vector3(0, 0, -0.346), leather)
-	# passants : on remplit à partir de l'avant, alternativement à droite et à gauche
+	tor.inner_radius = 0.262
+	tor.outer_radius = 0.29
+	tor.rings = 20
+	tor.ring_segments = 4
+	strap.mesh = tor
+	strap.scale = Vector3(1.0, 1.8, 0.91)
+	strap.position = Vector3(0, by, -0.05)
+	strap.material_override = MU.mat(leather, 0.7)
+	strap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	belt.add_child(strap)
 	for k in 18:
 		var side := 1.0 if k % 2 == 0 else -1.0
-		var a := side * deg_to_rad(18.0 + (k / 2) * 19.0)
+		var a := side * deg_to_rad(20.0 + (k / 2) * 18.0)
 		var sl := Node3D.new()
-		sl.position = Vector3(sin(a) * 0.37, -0.01, -cos(a) * 0.37)
-		sl.rotation.y = -a
+		sl.position = Vector3(sin(a) * 0.305, by, -0.05 - cos(a) * 0.28)
+		sl.rotation = Vector3(-0.3, -a, 0)
 		belt.add_child(sl)
-		var loop := MU.box(sl, Vector3(0.085, 0.035, 0.012), Vector3(0, -0.005, -0.03), leather.darkened(0.2), 0.7)
+		var loop := MU.box(sl, Vector3(0.08, 0.03, 0.012), Vector3(0, -0.01, -0.036), leather.darkened(0.15), 0.7)
 		loop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_belt_slots.append(sl)
+	# boucle dorée
+	var buckle := MU.box(belt, Vector3(0.1, 0.07, 0.02), Vector3(0, by, -0.05 - 0.268), Color(0.95, 0.78, 0.3), 0.3)
+	buckle.rotation.x = -0.3
+
+
+func _no_shadow(n: Node) -> void:
+	if n is GeometryInstance3D:
+		(n as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for c in n.get_children():
+		_no_shadow(c)
+
+
+func _process(delta: float) -> void:
+	if body == null:
+		return
+	body.visible = hidden_in == null
+	var hs := Vector2(velocity.x, velocity.z).length()
+	body.speed = hs if hs > 0.2 and not sitting else 0.0
+	body.run_override = 1.0 if sprinting else 0.0
+	if sitting:
+		body.mode = "sit"
+	elif crouching:
+		body.mode = "crouch"
+	else:
+		body.mode = "move"
+	# accroupi : le buste penche en avant, on recule un peu le corps pour ne pas avoir la caméra dedans
+	body.position.z = lerpf(body.position.z, 0.3 if crouching else (0.2 if sitting else 0.13), clampf(delta * 10.0, 0.0, 1.0))
+	body.animate(delta)

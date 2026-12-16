@@ -62,7 +62,12 @@ static var _mesh_cache: Dictionary = {}
 static var _mat_cache: Dictionary = {}
 
 
-func setup(k: int, color: Color) -> void:
+## Vue à la 1re personne : pas de haut du torse (la caméra est juste au-dessus)
+var first_person := false
+
+
+func setup(k: int, color: Color, fp: bool = false) -> void:
+	first_person = fp
 	kind = k
 	main_color = color
 	_build()
@@ -203,10 +208,11 @@ func _build() -> void:
 	var chest_y := 0.3
 	if daron:
 		# gros ventre + maillot de foot
-		_sph(spine, 0.3, Vector3(0, 0.12, -0.05), top, 9, Vector3(1.0, 0.95, 0.92))
-		_cyl(spine, 0.27, 0.25, 0.32, Vector3(0, 0.38, 0), top, 8, Vector3(1.05, 1, 0.82))
-		_box(spine, Vector3(0.16, 0.12, 0.02), Vector3(0, 0.38, -0.22), Color(1, 1, 1))  # numéro
-		_box(spine, Vector3(0.04, 0.1, 0.022), Vector3(0, 0.38, -0.225), top.darkened(0.4))
+		_sph(spine, 0.3, Vector3(0, 0.12, -0.05), top, 9 if not first_person else 12, Vector3(0.88, 0.9, 0.8) if first_person else Vector3(1.0, 0.95, 0.92))
+		if not first_person:
+			_cyl(spine, 0.27, 0.25, 0.32, Vector3(0, 0.38, 0), top, 8, Vector3(1.05, 1, 0.82))
+			_box(spine, Vector3(0.16, 0.12, 0.02), Vector3(0, 0.38, -0.22), Color(1, 1, 1))  # numéro
+			_box(spine, Vector3(0.04, 0.1, 0.022), Vector3(0, 0.38, -0.225), top.darkened(0.4))
 		_cyl(spine, 0.24, 0.24, 0.05, Vector3(0, -0.04, 0), Color(0.25, 0.18, 0.12), 8, Vector3(1.05, 1, 0.9))  # ceinture
 		chest_y = 0.55
 	else:
