@@ -174,34 +174,43 @@ static func foam_cap(parent: Node3D, top_y: float, r: float) -> Node3D:
 	return n
 
 
-## Poussière en suspension qui flotte doucement dans une pièce.
-static func ambient_motes(parent: Node3D, rect: Rect2, base_y: float, height: float) -> CPUParticles3D:
+## Poussière en suspension qui flotte doucement dans une pièce (simulée par la carte graphique).
+static var _mote_pm: ParticleProcessMaterial
+static var _mote_mesh: QuadMesh
+
+static func ambient_motes(parent: Node3D, rect: Rect2, base_y: float, height: float) -> GPUParticles3D:
 	_init_mats()
-	var p := CPUParticles3D.new()
-	var area := rect.size.x * rect.size.y
-	p.amount = int(clampf(area * 0.9, 12.0, 60.0))
+	if _mote_pm == null:
+		_mote_pm = ParticleProcessMaterial.new()
+		_mote_pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+		_mote_pm.direction = Vector3(0, 1, 0)
+		_mote_pm.spread = 180.0
+		_mote_pm.initial_velocity_min = 0.01
+		_mote_pm.initial_velocity_max = 0.06
+		_mote_pm.gravity = Vector3(0, -0.004, 0)
+		_mote_pm.scale_min = 0.5
+		_mote_pm.scale_max = 1.2
+		var g := Gradient.new()
+		g.set_color(0, Color(1.0, 0.9, 0.7, 0.0))
+		g.set_color(1, Color(1.0, 0.9, 0.7, 0.0))
+		g.add_point(0.3, Color(1.0, 0.88, 0.65, 0.35))
+		g.add_point(0.7, Color(1.0, 0.88, 0.65, 0.3))
+		var gt := GradientTexture1D.new()
+		gt.gradient = g
+		_mote_pm.color_ramp = gt
+		_mote_mesh = QuadMesh.new()
+		_mote_mesh.size = Vector2(0.018, 0.018)
+		_mote_mesh.material = _mote_mat
+	var p := GPUParticles3D.new()
+	var pm := _mote_pm.duplicate() as ParticleProcessMaterial
+	pm.emission_box_extents = Vector3(rect.size.x * 0.45, height * 0.4, rect.size.y * 0.45)
+	p.process_material = pm
+	p.draw_pass_1 = _mote_mesh
+	p.amount = int(clampf(rect.size.x * rect.size.y * 0.9, 12.0, 60.0))
 	p.lifetime = 9.0
 	p.preprocess = 9.0
-	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	p.emission_box_extents = Vector3(rect.size.x * 0.45, height * 0.4, rect.size.y * 0.45)
-	p.direction = Vector3(0, 1, 0)
-	p.spread = 180.0
-	p.initial_velocity_min = 0.01
-	p.initial_velocity_max = 0.06
-	p.gravity = Vector3(0, -0.004, 0)
-	p.scale_amount_min = 0.5
-	p.scale_amount_max = 1.2
-	p.scale_amount_curve = _fade
-	var q := QuadMesh.new()
-	q.size = Vector2(0.018, 0.018)
-	q.material = _mote_mat
-	p.mesh = q
-	var g := Gradient.new()
-	g.set_color(0, Color(1.0, 0.9, 0.7, 0.0))
-	g.set_color(1, Color(1.0, 0.9, 0.7, 0.0))
-	g.add_point(0.3, Color(1.0, 0.88, 0.65, 0.35))
-	g.add_point(0.7, Color(1.0, 0.88, 0.65, 0.3))
-	p.color_ramp = g
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	p.visibility_aabb = AABB(Vector3(-rect.size.x * 0.5, -height * 0.5, -rect.size.y * 0.5), Vector3(rect.size.x, height, rect.size.y))
 	p.position = Vector3(rect.get_center().x, base_y + height * 0.5, rect.get_center().y)
 	parent.add_child(p)
 	p.emitting = true

@@ -58,6 +58,13 @@ var tutorial_done := false
 var last_code := ""
 var host_port := 7777
 var bindings: Dictionary = {}
+## Images/s : 0 = synchro écran (VSync), -1 = illimité, sinon plafond fixe
+var fps_limit := 0
+## Qualité : 0 = haute, 1 = moyenne, 2 = performance
+var quality := 0
+var show_fps := false
+const FPS_CHOICES := [0, 60, 120, 144, 165, 180, 240, -1]
+const QUALITY_NAMES := ["Haute", "Moyenne", "Performance"]
 
 
 func _ready() -> void:
@@ -65,6 +72,7 @@ func _ready() -> void:
 	load_settings()
 	apply_inputs()
 	apply_audio()
+	apply_video()
 
 
 func load_settings() -> void:
@@ -84,6 +92,9 @@ func load_settings() -> void:
 	tutorial_done = bool(cf.get_value("stats", "tutorial_done", false))
 	last_code = str(cf.get_value("online", "last_code", ""))
 	host_port = int(cf.get_value("online", "port", 7777))
+	fps_limit = int(cf.get_value("video", "fps_limit", 0))
+	quality = int(cf.get_value("video", "quality", 0))
+	show_fps = bool(cf.get_value("video", "show_fps", false))
 	for a in ACTIONS:
 		bindings[a] = int(cf.get_value("keys", a, DEFAULTS[a]))
 
@@ -97,6 +108,9 @@ func save_settings() -> void:
 	cf.set_value("stats", "best_score", best_score)
 	cf.set_value("stats", "best_round", best_round)
 	cf.set_value("video", "fov", fov)
+	cf.set_value("video", "fps_limit", fps_limit)
+	cf.set_value("video", "quality", quality)
+	cf.set_value("video", "show_fps", show_fps)
 	cf.set_value("audio", "volume", volume)
 	cf.set_value("online", "name", player_name)
 	cf.set_value("stats", "tutorial_done", tutorial_done)
@@ -106,6 +120,28 @@ func save_settings() -> void:
 		cf.set_value("keys", a, bindings[a])
 	cf.save(PATH)
 	changed.emit()
+
+
+func fps_limit_text() -> String:
+	if fps_limit == 0:
+		return "Synchro écran"
+	if fps_limit < 0:
+		return "Illimité"
+	return "%d" % fps_limit
+
+
+## Synchro verticale / plafond d'images par seconde / anticrénelage selon la qualité.
+func apply_video() -> void:
+	if fps_limit == 0:
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
+		Engine.max_fps = 0
+	else:
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+		Engine.max_fps = maxi(0, fps_limit)
+	var vp := get_tree().root if is_inside_tree() else null
+	if vp:
+		vp.msaa_3d = Viewport.MSAA_2X if quality == 0 else Viewport.MSAA_DISABLED
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if quality == 0 else Viewport.SCREEN_SPACE_AA_FXAA
 
 
 func reset_keys() -> void:

@@ -333,6 +333,22 @@ func _build_options() -> void:
 		_vol_label.text = "%d%%" % int(val * 100.0)
 		Settings.save_settings())
 	_vol_label.text = "%d%%" % int(Settings.volume * 100.0)
+	v.add_child(_cycle_row("Images par seconde", func() -> String: return Settings.fps_limit_text(), func():
+		var i: int = Settings.FPS_CHOICES.find(Settings.fps_limit)
+		Settings.fps_limit = Settings.FPS_CHOICES[(i + 1) % Settings.FPS_CHOICES.size()]
+		Settings.apply_video()
+		Settings.save_settings()))
+	v.add_child(_cycle_row("Qualité graphique", func() -> String: return Settings.QUALITY_NAMES[Settings.quality], func():
+		Settings.quality = (Settings.quality + 1) % 3
+		Settings.apply_video()
+		Settings.save_settings()))
+	var fpsc := CheckBox.new()
+	fpsc.text = "Afficher le compteur d'images/s"
+	fpsc.button_pressed = Settings.show_fps
+	fpsc.toggled.connect(func(on: bool):
+		Settings.show_fps = on
+		Settings.save_settings())
+	v.add_child(fpsc)
 
 	v.add_child(_section("Touches  (clique puis appuie sur une touche)"))
 	for a in Settings.ACTIONS:
@@ -371,6 +387,25 @@ func _section(text: String) -> Label:
 	l.add_theme_font_size_override("font_size", 26)
 	l.add_theme_color_override("font_color", Color(0.45, 0.78, 1.0))
 	return l
+
+
+## Ligne « réglage : [valeur] » : un clic passe à la valeur suivante.
+func _cycle_row(label: String, get_text: Callable, next: Callable) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	var l := Label.new()
+	l.text = label
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(l)
+	var b := Button.new()
+	b.custom_minimum_size = Vector2(240, 44)
+	b.add_theme_font_size_override("font_size", 22)
+	b.text = get_text.call()
+	b.pressed.connect(func():
+		next.call()
+		b.text = get_text.call())
+	row.add_child(b)
+	return row
 
 
 func _slider_row(parent: VBoxContainer, label: String, mn: float, mx: float, step: float, value: float, cb: Callable) -> Label:

@@ -200,6 +200,7 @@ func build() -> void:
 	for sp in spots:
 		sp.room = room_of(sp.global_position)
 	set_unlocked(1)
+	optimize_static()
 
 
 func _clutter_col() -> Color:
@@ -256,6 +257,7 @@ func _build_floors() -> void:
 		var pos := Vector3(r.position.x + r.size.x * 0.5, WALL_H + 0.05, r.position.y + r.size.y * 0.5)
 		MU.box(slab, size, pos, Color(0.97, 0.96, 0.93))
 		MU.collider_box(slab, size, pos)
+		_occ_box(slab, size - Vector3(0.1, 0.04, 0.1), pos)
 
 
 func _flat_mat(c: Color) -> StandardMaterial3D:
@@ -369,6 +371,17 @@ func _wall_piece(body: StaticBody3D, along_x: bool, fixed: float, s0: float, s1:
 		base_size = Vector3(T + 0.04, 0.12, length)
 	MU.box(body, size, pos, COL_WALL)
 	MU.collider_box(body, size, pos)
+	# occulteur : ce qui est derrière un mur plein n'est pas dessiné du tout
+	if length > 0.6 and h > 0.5:
+		var occ := OccluderInstance3D.new()
+		var bo := BoxOccluder3D.new()
+		if along_x:
+			bo.size = Vector3(length - 0.04, h - 0.02, T * 0.5)
+		else:
+			bo.size = Vector3(T * 0.5, h - 0.02, length - 0.04)
+		occ.occluder = bo
+		occ.position = pos
+		body.add_child(occ)
 	if base_trim:
 		MU.box(body, base_size, Vector3(pos.x, y0 + 0.06, pos.z), COL_TRIM)
 	MU.box(body, Vector3(base_size.x, 0.08, base_size.z), Vector3(pos.x, y1 - 0.04, pos.z), COL_TRIM)
@@ -495,7 +508,7 @@ func _room_lights(key: String, base_y: float) -> void:
 		lamp.material_override = MU.mat(Color(1, 0.93, 0.78), 0.5, 0.9)
 	# poussière en suspension qui brille dans la lumière des lampes
 	if key != "garage" and key != "jardin":
-		FX.ambient_motes(_par(), r, base_y, WALL_H)
+		motes.append(FX.ambient_motes(_par(), r, base_y, WALL_H))
 
 
 # ================================================================ outils meubles
@@ -807,6 +820,7 @@ func _build_salon() -> void:
 
 func _build_tv(pos: Vector3) -> void:
 	var tv := Node3D.new()
+	tv.set_meta("nomerge", true)
 	tv.position = pos
 	add_child(tv)
 	MU.rbox(tv, Vector3(0.5, 0.03, 0.25), Vector3(0, 0.015, 0), COL_BLACK, 0.01)
@@ -1498,6 +1512,16 @@ var _nav_t0 := 0
 var unlock_map: Dictionary = {}
 var player_ref: Node3D
 var _shadow_t := 0.0
+## Nombre de lampes proches qui projettent des ombres (réglage de qualité)
+var max_shadow_lights := 3
+var motes: Array = []
+
+
+func motes_visible(on: bool) -> void:
+	for m in motes:
+		if is_instance_valid(m):
+			m.visible = on
+			m.emitting = on
 
 
 func room_unlock_round(key: String) -> int:
@@ -2093,6 +2117,7 @@ func _build_wing() -> void:
 		var pos := Vector3(x0 + WING * 0.5 - e * 0.5, y + WALL_H + 0.05, D * 0.5)
 		MU.box(slab, size, pos, Color(0.97, 0.96, 0.93))
 		MU.collider_box(slab, size, pos)
+		_occ_box(slab, size - Vector3(0.1, 0.04, 0.1), pos)
 		# fenêtres + lumières
 		for rr in north:
 			_window(true, 0.0, (rr[1] + rr[2]) * 0.5, 1.0, y)
@@ -2356,7 +2381,7 @@ func _update_light_shadows(delta: float) -> void:
 		order.append([light.global_position.distance_to(pp), light])
 	order.sort_custom(func(a, b): return a[0] < b[0])
 	for i in order.size():
-		order[i][1].shadow_enabled = i < 5 and order[i][0] < 12.0
+		order[i][1].shadow_enabled = i < max_shadow_lights and order[i][0] < 9.0
 
 
 ## Un point libre au sol dans une pièce (pas de meuble, loin des passages de l'IA). Vector3.INF si rien.
@@ -2482,3 +2507,80 @@ func _exit_tree() -> void:
 		NavigationServer3D.free_rid(nav_region)
 	if nav_map.is_valid():
 		NavigationServer3D.free_rid(nav_map)
+
+
+# ================================================================ optimisation du rendu
+# Le décor est fait de milliers de petites formes : chaque forme = un appel de dessin.
+# On fusionne tout ce qui ne bouge jamais en quelques gros maillages (un par matériau et par zone),
+# ce qui divise le travail du processeur par 10 à 20.
+
+const MERGE_CELL := 6.5
+
+
+func _occ_box(parent: Node3D, size: Vector3, pos: Vector3) -> void:
+	var occ := OccluderInstance3D.new()
+	var bo := BoxOccluder3D.new()
+	bo.size = size
+	occ.occluder = bo
+	occ.position = pos
+	parent.add_child(occ)
+
+
+func optimize_static() -> void:
+	if not is_inside_tree():
+		return
+	var skip := {}
+	for l in door_leaves:
+		skip[l] = true
+	if stair_gate:
+		skip[stair_gate] = true
+	var groups := {}
+	_collect_static(self, groups, skip)
+	var merged_count := 0
+	for sp in spots:
+		merged_count += sp.merge_static()
+	for k in groups:
+		var g: Dictionary = groups[k]
+		var items: Array = g["items"]
+		if items.size() < 2:
+			continue
+		var root: Node3D = g["root"]
+		var inv := root.global_transform.affine_inverse()
+		var st := SurfaceTool.new()
+		for mi in items:
+			st.append_from(mi.mesh, 0, inv * mi.global_transform)
+		var mesh := st.commit()
+		if mesh == null or mesh.get_surface_count() == 0:
+			continue
+		var m := MeshInstance3D.new()
+		m.mesh = mesh
+		m.material_override = g["mat"]
+		m.layers = g["layers"]
+		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if g["shadow"] else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(m)
+		for mi in items:
+			mi.get_parent().remove_child(mi)
+			mi.queue_free()
+		merged_count += items.size()
+	print("Décor fusionné : %d formes -> %d maillages" % [merged_count, groups.size()])
+
+
+func _collect_static(n: Node, groups: Dictionary, skip: Dictionary) -> void:
+	for c in n.get_children():
+		if c is HidingSpot or skip.has(c) or c.has_meta("nomerge"):
+			continue
+		if c is MeshInstance3D:
+			var mi := c as MeshInstance3D
+			if mi.get_child_count() == 0 and mi.mesh and mi.material_override and mi.visible and mi.mesh.get_surface_count() == 1:
+				var root: Node3D = upstairs_root if upstairs_root and upstairs_root.is_ancestor_of(mi) else self
+				var box: AABB = mi.global_transform * mi.get_aabb()
+				var cc := box.get_center()
+				var cell := Vector3i(floori(cc.x / MERGE_CELL), floori((cc.y + 0.2) / FLOOR_H), floori(cc.z / MERGE_CELL))
+				var shadow := mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF and box.get_longest_axis_size() > 0.4
+				var kind := 1 if mi.mesh is PrimitiveMesh else 2
+				var key := "%d|%d|%d|%s|%s|%d" % [root.get_instance_id(), mi.material_override.get_instance_id(), mi.layers, shadow, cell, kind]
+				if not groups.has(key):
+					groups[key] = {"root": root, "mat": mi.material_override, "layers": mi.layers, "shadow": shadow, "items": []}
+				groups[key]["items"].append(mi)
+				continue
+		_collect_static(c, groups, skip)

@@ -6,6 +6,8 @@ extends Node3D
 
 signal footstep(pos: Vector3, strength: float)
 
+const HidingSpot = preload("res://scripts/hiding_spot.gd")
+
 enum K { DARON, WIFE, MIL }
 
 var kind: int = K.DARON
@@ -123,6 +125,9 @@ static func lp_mat(col: Color) -> StandardMaterial3D:
 func _put(parent: Node3D, mesh: Mesh, pos: Vector3, col: Color, scl := Vector3.ONE, rot := Vector3.ZERO) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
+	# les petits détails (yeux, nez, boutons...) ne projettent pas d'ombre
+	if mesh.get_aabb().get_longest_axis_size() * maxf(scl.x, maxf(scl.y, scl.z)) < 0.16:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.material_override = lp_mat(col)
 	mi.position = pos
 	mi.scale = scl
@@ -337,6 +342,29 @@ func _build() -> void:
 	head.add_child(_face_light)
 	if mil:
 		spine.rotation.x = -0.12
+	_merge_joints()
+
+
+## Fusionne les formes fixes de chaque articulation (un maillage par couleur) : moins d'appels de dessin.
+func _merge_joints() -> void:
+	var keep := {}
+	for n in pupils:
+		keep[n] = true
+	for n in eye_whites:
+		keep[n] = true
+	for n in _glows:
+		keep[n] = true
+	keep[mouth] = true
+	keep[teeth] = true
+	keep[head_mesh] = true
+	var joints: Array = [hips, spine, neck, head]
+	for arr in [thigh, shin, foot, upper, fore, hand]:
+		joints.append_array(arr)
+	for j in joints:
+		for c in j.get_children():
+			if c is Node3D and not (c is MeshInstance3D) and not (c is Light3D) and c.get_child_count() > 0 and not joints.has(c) and not brows.has(c):
+				HidingSpot._merge_children(c, keep)
+		HidingSpot._merge_children(j, keep)
 
 
 static var _glow_m: StandardMaterial3D

@@ -74,6 +74,8 @@ func _ready() -> void:
 	level.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(level)
 	level.build()
+	Settings.changed.connect(_apply_quality)
+	_apply_quality()
 
 	player = Player.new()
 	player.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -119,6 +121,8 @@ func _ready() -> void:
 		menu.show_notice("Le jeu s'est mal fermé la dernière fois. Un rapport a été enregistré :\n%s" % ProjectSettings.globalize_path(Reporter.last_crash_report))
 	if args.has("iatest"):
 		get_tree().create_timer(1.0).timeout.connect(_start_ai_test)
+	if args.has("bench"):
+		get_tree().create_timer(1.5).timeout.connect(_start_bench)
 	if args.has("grande"):
 		_set_map(true)
 		_show_title()
@@ -138,6 +142,21 @@ func _audio(stream: AudioStream, db: float) -> AudioStreamPlayer:
 	p.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(p)
 	return p
+
+
+var _env: Environment
+
+
+## Qualité graphique (options) : effets d'écran et nombre de lampes qui projettent des ombres.
+func _apply_quality() -> void:
+	var q := Settings.quality
+	if _env:
+		_env.ssao_enabled = q <= 1
+		_env.ssil_enabled = q == 0
+		_env.glow_enabled = q <= 1
+	if level:
+		level.max_shadow_lights = [2, 1, 0][clampi(q, 0, 2)]
+		level.motes_visible(q <= 1)
 
 
 func _build_environment() -> void:
@@ -171,6 +190,7 @@ func _build_environment() -> void:
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 1.12
 	env.adjustment_contrast = 1.05
+	_env = env
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -180,6 +200,9 @@ func _build_environment() -> void:
 	sun.light_color = Color(1.0, 0.62, 0.38)
 	sun.light_energy = 0.75
 	sun.shadow_enabled = true
+	# ombres du soleil : 2 cascades sur une distance courte (on est en intérieur)
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = 24.0
 	add_child(sun)
 
 
@@ -524,6 +547,8 @@ func _clear_wives() -> void:
 
 func _process(delta: float) -> void:
 	_vitrine_step(delta)
+	if _bench_on:
+		_bench_step(delta)
 	match gs:
 		GS.PLAYING:
 			if Input.is_action_just_pressed("pause") and Engine.get_process_frames() != _resume_frame:
@@ -1351,6 +1376,7 @@ func _set_map(big: bool) -> void:
 	add_child(level)
 	move_child(level, 0)
 	level.build()
+	_apply_quality()
 	level.player_ref = player
 	player.aimed_spot = null
 	extras.level = level
@@ -1622,3 +1648,116 @@ func _vitrine_step(delta: float) -> void:
 			r.run_override = 1.0
 		r.set_angry(m == "chase" or m == "scare")
 		r.animate(delta)
+
+
+# ---------------------------------------------------------------- mesure des performances (argument « bench »)
+
+var _bench_on := false
+var _bench_rooms: Array = []
+var _bench_i := -1
+var _bench_t := 0.0
+var _bench_frames: Array = []
+var _bench_all: Array = []
+var _bench_log: Array = []
+var _bench_stats := {}
+const BENCH_ROOM_TIME := 2.5
+
+
+func _start_bench() -> void:
+	_set_map(OS.get_cmdline_user_args().has("grande"))
+	_on_play()
+	round_num = 16
+	_debug_run = true
+	_show_intro()
+	_on_confirm()
+	player.ghost = true
+	for w in wives:
+		w.view_dist = 0.1
+		w.hear_mult = 0.0
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("q="):
+			Settings.quality = int(a.substr(2))
+			Settings.apply_video()
+			_apply_quality()
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = 0
+	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+	_bench_rooms = level.node3.keys()
+	_bench_log.append("Qualité : %s" % Settings.QUALITY_NAMES[Settings.quality])
+	_bench_log.append("Bench — carte %s — %s — %s" % ["grande" if level.big_map else "normale", Time.get_datetime_string_from_system(), OS.get_cmdline_user_args()])
+	_bench_log.append("%-22s %7s %7s %7s  %6s %6s %6s  %5s %7s %5s" % ["piece", "fps", "1%bas", "min", "cpu", "gpu", "script", "draws", "prims", "objs"])
+	_bench_on = true
+	_bench_next()
+
+
+func _bench_next() -> void:
+	_bench_i += 1
+	_bench_t = 0.0
+	_bench_frames.clear()
+	_bench_stats = {"cpu": 0.0, "gpu": 0.0, "scr": 0.0, "draws": 0, "prims": 0, "objs": 0, "n": 0}
+	if _bench_i >= _bench_rooms.size():
+		_bench_finish()
+		return
+	var p: Vector3 = level.room_center(_bench_rooms[_bench_i])
+	player.stand_at(p, 0.0)
+	player.ghost = true
+
+
+func _bench_step(delta: float) -> void:
+	if _bench_i < 0 or _bench_i >= _bench_rooms.size():
+		return
+	_bench_t += delta
+	player.rotation.y += delta * TAU / BENCH_ROOM_TIME
+	time_left = 999.0
+	if _bench_t < 0.35:
+		return  # laisse le temps à la scène de se stabiliser
+	_bench_frames.append(delta)
+	_bench_all.append(delta)
+	var vp := get_viewport().get_viewport_rid()
+	_bench_stats["cpu"] += RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu()
+	_bench_stats["gpu"] += RenderingServer.viewport_get_measured_render_time_gpu(vp)
+	_bench_stats["scr"] += (Performance.get_monitor(Performance.TIME_PROCESS) + Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)) * 1000.0
+	_bench_stats["draws"] = maxi(_bench_stats["draws"], int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
+	_bench_stats["prims"] = maxi(_bench_stats["prims"], int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)))
+	_bench_stats["objs"] = maxi(_bench_stats["objs"], int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)))
+	_bench_stats["n"] += 1
+	if _bench_t >= BENCH_ROOM_TIME:
+		var r := _fps_summary(_bench_frames)
+		var n := maxi(1, int(_bench_stats["n"]))
+		_bench_log.append("%-22s %7.0f %7.0f %7.0f  %6.2f %6.2f %6.2f  %5d %7d %5d" % [str(_bench_rooms[_bench_i]).left(22), r[0], r[1], r[2], _bench_stats["cpu"] / n, _bench_stats["gpu"] / n, _bench_stats["scr"] / n, _bench_stats["draws"], _bench_stats["prims"], _bench_stats["objs"]])
+		_bench_next()
+
+
+func _fps_summary(frames: Array) -> Array:
+	if frames.is_empty():
+		return [0.0, 0.0, 0.0]
+	var tot := 0.0
+	for f in frames:
+		tot += f
+	var sorted := frames.duplicate()
+	sorted.sort()
+	var worst: float = sorted[sorted.size() - 1]
+	var k := maxi(1, int(sorted.size() * 0.01))
+	var lo := 0.0
+	for i in k:
+		lo += sorted[sorted.size() - 1 - i]
+	return [frames.size() / tot, k / lo, 1.0 / worst]
+
+
+func _bench_finish() -> void:
+	_bench_on = false
+	var r := _fps_summary(_bench_all)
+	_bench_log.append("")
+	_bench_log.append("TOTAL : %.0f fps de moyenne, 1%% bas %.0f, pire image %.0f fps" % [r[0], r[1], r[2]])
+	_bench_log.append("Noeuds : %d — objets : %d — mémoire vidéo : %.0f Mo" % [int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)), int(Performance.get_monitor(Performance.OBJECT_COUNT)), Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0])
+	var tag := "grande" if level.big_map else "normale"
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("tag="):
+			tag += "_" + a.substr(4)
+	var txt := "\n".join(_bench_log)
+	for path in ["user://bench_%s.txt" % tag, "res://bench_%s.txt" % tag]:
+		var f := FileAccess.open(path, FileAccess.WRITE)
+		if f:
+			f.store_string(txt)
+	print(txt)
+	Reporter.clean_quit()

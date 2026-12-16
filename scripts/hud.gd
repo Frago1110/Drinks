@@ -415,7 +415,46 @@ func _place(c: Control, al: float, at: float, ar: float, ab: float, l: float, t:
 	c.offset_bottom = b
 
 
+var _fps_label: Label
+var _fps_acc := 0.0
+var _fps_frames := 0
+var _fps_worst := 0.0
+
+
+func _update_fps(delta: float) -> void:
+	if not Settings.show_fps:
+		if _fps_label:
+			_fps_label.visible = false
+		return
+	if _fps_label == null:
+		_fps_label = Label.new()
+		_fps_label.add_theme_font_size_override("font_size", 16)
+		_fps_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+		_fps_label.add_theme_constant_override("outline_size", 5)
+		_fps_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_fps_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+		_fps_label.offset_left = -190
+		_fps_label.offset_top = -28
+		_fps_label.offset_right = -10
+		_fps_label.offset_bottom = -6
+		_fps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		root.add_child(_fps_label)
+	_fps_label.visible = true
+	_fps_acc += delta
+	_fps_frames += 1
+	_fps_worst = maxf(_fps_worst, delta)
+	if _fps_acc >= 0.5:
+		var fps := _fps_frames / _fps_acc
+		var low := 1.0 / maxf(_fps_worst, 0.0001)
+		_fps_label.text = "%d FPS  (min %d)" % [roundi(fps), roundi(low)]
+		_fps_label.add_theme_color_override("font_color", Color(0.5, 1, 0.5) if low >= 170.0 else (Color(1, 0.85, 0.3) if low >= 100.0 else Color(1, 0.4, 0.35)))
+		_fps_acc = 0.0
+		_fps_frames = 0
+		_fps_worst = 0.0
+
+
 func _process(delta: float) -> void:
+	_update_fps(delta)
 	if _heard_t > 0.0:
 		_heard_t -= delta
 		heard_icon.modulate.a = 0.4 + 0.6 * absf(sin(_heard_t * 10.0))

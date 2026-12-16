@@ -92,6 +92,55 @@ func search() -> bool:
 	return found
 
 
+## Fusionne les formes du meuble : un maillage par matériau pour le corps du meuble,
+## et pareil à l'intérieur de chaque porte / tiroir (qui restent mobiles).
+func merge_static() -> int:
+	var exclude := {}
+	for p in _parts:
+		exclude[p["node"]] = true
+	if _check_mark:
+		exclude[_check_mark] = true
+	var n := _merge_children(self, exclude)
+	for p in _parts:
+		var pn: Node3D = p["node"]
+		if not (pn is MeshInstance3D):
+			n += _merge_children(pn, {})
+	return n
+
+
+static func _merge_children(owner_node: Node3D, exclude: Dictionary) -> int:
+	var groups := {}
+	for c in owner_node.get_children():
+		if not (c is MeshInstance3D) or exclude.has(c):
+			continue
+		var mi := c as MeshInstance3D
+		if mi.get_child_count() > 0 or mi.mesh == null or mi.material_override == null or mi.mesh.get_surface_count() != 1:
+			continue
+		var key := "%d|%d|%d|%d" % [mi.material_override.get_instance_id(), mi.layers, mi.cast_shadow, 1 if mi.mesh is PrimitiveMesh else 2]
+		if not groups.has(key):
+			groups[key] = []
+		groups[key].append(mi)
+	var n := 0
+	for key in groups:
+		var items: Array = groups[key]
+		if items.size() < 2:
+			continue
+		var st := SurfaceTool.new()
+		for mi in items:
+			st.append_from(mi.mesh, 0, mi.transform)
+		var m := MeshInstance3D.new()
+		m.mesh = st.commit()
+		m.material_override = items[0].material_override
+		m.layers = items[0].layers
+		m.cast_shadow = items[0].cast_shadow
+		owner_node.add_child(m)
+		for mi in items:
+			owner_node.remove_child(mi)
+			mi.queue_free()
+		n += items.size()
+	return n
+
+
 # ---------------------------------------------------------------- animation pendant la fouille
 
 func _ensure_vis() -> void:
