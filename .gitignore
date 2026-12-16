@@ -1,0 +1,11 @@
+# Godot
+.godot/
+*.import
+export/
+builds/
+# Moteur Godot local (à télécharger séparément)
+Godot/
+# Logs et rapports de test
+*.log
+*_log*.txt
+ia_test_*.txt
