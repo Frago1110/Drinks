@@ -47,3 +47,7 @@ Net="*res://scripts/network.gd"
 Reporter="*res://scripts/crash_reporter.gd"
 Progress="*res://scripts/progress.gd"
 Lang="*res://scripts/lang.gd"
+
+[internationalization]
+
+locale/fallback="fr"
