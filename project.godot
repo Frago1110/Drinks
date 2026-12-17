@@ -36,9 +36,14 @@ file_logging/enable_file_logging=true
 file_logging/log_path="user://logs/godot.log"
 file_logging/max_log_files=6
 
+[audio]
+
+driver/enable_input=true
+
 [autoload]
 
 Settings="*res://scripts/settings.gd"
 Net="*res://scripts/network.gd"
 Reporter="*res://scripts/crash_reporter.gd"
 Progress="*res://scripts/progress.gd"
+Lang="*res://scripts/lang.gd"
