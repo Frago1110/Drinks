@@ -59,6 +59,7 @@ var _go_replay: Button
 var _notice: Label
 var _pause_info: Label
 var _fxl: Label
+var _lang_btn: Button
 var _vvl: Label
 var _aml: Label
 var _tsl: Label
@@ -99,6 +100,7 @@ func _ready() -> void:
 	hide_all()
 	Progress.capsules_changed.connect(func(_t): _refresh_caps())
 	Lang.changed.connect(_refresh_caps)
+	Lang.changed.connect(_refresh_lang_btn)
 	Net.lobby_changed.connect(_refresh_lobby)
 	Net.hosted.connect(_on_hosted)
 	Net.upnp_finished.connect(_on_upnp_finished)
@@ -224,6 +226,11 @@ func _build_main() -> void:
 		var hb := CenterContainer.new()
 		hb.add_child(b)
 		v.add_child(hb)
+	var lrow := CenterContainer.new()
+	_lang_btn = _small_button("", _on_lang_pressed, 260.0)
+	lrow.add_child(_lang_btn)
+	v.add_child(lrow)
+	_refresh_lang_btn()
 	_main_caps = _title("", 22, Color(1.0, 0.85, 0.4))
 	v.add_child(_main_caps)
 	_refresh_caps()
@@ -1009,6 +1016,16 @@ func _on_report_bug() -> void:
 
 
 # ---------------------------------------------------------------- boutique
+
+func _on_lang_pressed() -> void:
+	Lang.next_lang()
+	_refresh_lang_btn()
+
+
+func _refresh_lang_btn() -> void:
+	if _lang_btn:
+		_lang_btn.text = ("Language : " if Lang.lang == "en" else "Langue : ") + Lang.lang_name()
+
 
 func _refresh_caps() -> void:
 	var t := "Capsules : %d" % Progress.capsules

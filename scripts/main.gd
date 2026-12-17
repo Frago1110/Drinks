@@ -2179,6 +2179,10 @@ func _at_wait(sec: float) -> void:
 
 func _autotest() -> void:
 	_at("Lang : " + Lang.lang)
+	menu._on_lang_pressed()
+	_at("Après clic langue : %s / bouton=%s / titre=%s" % [Lang.lang, menu._lang_btn.text, tr("JOUER (SOLO)")])
+	menu._on_lang_pressed()
+	_at("Après 2e clic : %s" % Lang.lang)
 	var old_lang := Lang.lang
 	Lang.lang = "en"
 	_at("EN1 " + Lang.t("Capsules : 0   ·   Succès : 0 / 16"))
