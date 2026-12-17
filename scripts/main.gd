@@ -12,6 +12,9 @@ const Extras = preload("res://scripts/extras.gd")
 const RemotePlayer = preload("res://scripts/remote_player.gd")
 const Director = preload("res://scripts/director.gd")
 const PhotoMode = preload("res://scripts/photo_mode.gd")
+const Dog = preload("res://scripts/dog.gd")
+const Replay = preload("res://scripts/replay.gd")
+const Voice = preload("res://scripts/voice.gd")
 
 enum GS { TITLE, INTRO, PLAYING, PAUSED, JUMPSCARE, CAUGHT, WON, GAME_OVER }
 
@@ -26,6 +29,19 @@ var extras: Extras
 var director: Director
 var photo: PhotoMode
 var round_type := ""
+var _layout_seed := 0
+var dog: Dog = null
+## Mode « un contre tous » : id du joueur qui incarne la femme (0 = l'ordinateur)
+var wife_pid := 0
+var wife_cam: Camera3D
+var _wife_yaw := 0.0
+var _wife_pitch := 0.0
+var _wife_send_t := 0.0
+var _wife_stamina := 1.0
+var replay: Replay
+var voice: Voice
+var _go_args: Array = []
+var _beers_by: Dictionary = {}
 
 # ---- multijoueur
 var puppets: Dictionary = {}      # id réseau -> RemotePlayer
@@ -105,6 +121,16 @@ func _ready() -> void:
 	photo = PhotoMode.new()
 	add_child(photo)
 	photo.setup(self)
+	wife_cam = Camera3D.new()
+	wife_cam.fov = Settings.fov
+	add_child(wife_cam)
+	replay = Replay.new()
+	add_child(replay)
+	replay.setup(self)
+	voice = Voice.new()
+	voice.name = "Voice"
+	add_child(voice)
+	voice.setup(self)
 	_build_crowd()
 
 	menu = Menu.new()
@@ -114,6 +140,7 @@ func _ready() -> void:
 	menu.main_menu_pressed.connect(_on_main_menu)
 	menu.retry_pressed.connect(_on_retry)
 	menu.mp_launch_pressed.connect(_on_mp_launch)
+	menu.replay_pressed.connect(_on_replay)
 	Net.peer_left.connect(_on_peer_left)
 	Net.session_ended.connect(_on_session_ended)
 	spec_cam = Camera3D.new()
@@ -134,6 +161,8 @@ func _ready() -> void:
 		menu.show_notice("Le jeu s'est mal fermé la dernière fois. Un rapport a été enregistré :\n%s" % ProjectSettings.globalize_path(Reporter.last_crash_report))
 	if args.has("iatest"):
 		get_tree().create_timer(1.0).timeout.connect(_start_ai_test)
+	if args.has("autotest"):
+		get_tree().create_timer(1.5).timeout.connect(_autotest)
 	if args.has("bench"):
 		get_tree().create_timer(1.5).timeout.connect(_start_bench)
 	if args.has("grande"):
@@ -249,6 +278,7 @@ func _on_play() -> void:
 			Settings.save_settings()
 	score = 0
 	extras.reset_run()
+	_layout_seed = (randi() % 900000 + 1) if Settings.random_furniture else 0
 	var sp := Progress.start_perk()
 	if sp != "" and not Net.is_online():
 		extras.perks.append(sp)
@@ -272,6 +302,7 @@ func _on_main_menu() -> void:
 
 
 func _on_solo() -> void:
+	wife_pid = 0
 	if Net.is_online():
 		Net.close()
 	_clear_puppets()
@@ -289,6 +320,7 @@ func _on_retry() -> void:
 
 func _show_intro() -> void:
 	gs = GS.INTRO
+	_restore_cam()
 	_clear_wives()
 	level.set_tv_halftime(true, "MI-TEMPS\nROUND %d" % round_num)
 	_leave_spectator()
@@ -302,7 +334,9 @@ func _show_intro() -> void:
 	var n := _beers_for_round(round_num)
 	var t := int(_time_for_round(round_num))
 	var two := round_num >= _mil_round()
-	var chips: Array = [["beer", "%d bières" % n], ["clock", "%d:%02d" % [int(t / 60.0), t % 60]], ["wife", "Ta femme + ta belle-mère" if two else "Ta femme"], ["eye", _vigilance_text(round_num)]]
+	var chips: Array = [["beer", "%d bières" % n], ["clock", "%d:%02d" % [int(t / 60.0), t % 60]], ["wife", ("Ta femme + ta belle-mère" if two else "Ta femme") + (" + ta fille" if round_num >= _teen_round() else "")], ["eye", _vigilance_text(round_num)]]
+	if round_num >= _dog_round():
+		chips.append(["star", "Le chien"])
 	if Net.is_online():
 		chips.append(["team", "%d darons" % Net.players.size()])
 	var lines: Array = []
@@ -326,6 +360,10 @@ func _show_intro() -> void:
 		lines.append(["key", "Pièces ouvertes : %s. Les autres s'ouvriront au fil des rounds." % open_txt])
 	elif round_num == _mil_round():
 		lines.append(["wife", "Ta belle-mère est venue pour le week-end : elles sont deux maintenant.", Color(1, 0.6, 0.5)])
+	if round_num == _dog_round():
+		lines.append(["star", "LE CHIEN est dans la maison : il renifle les cachettes où il y a des bières (suis-le !)... mais si tu portes des bières, il te suit en aboyant. Une caresse [%s] le calme." % Settings.key_name("interact"), Color(1, 0.8, 0.5)])
+	if round_num == _teen_round():
+		lines.append(["wife", "TA FILLE ADO est rentrée : elle ne t'attrape pas, mais si elle te voit, elle te dénonce à sa mère !", Color(1, 0.6, 0.5)])
 	elif round_num == 2:
 		lines.append(["eye", "Elle devient un peu plus attentive à chaque round : plus rapide, meilleure vue, meilleure oreille."])
 	if not newly.is_empty():
@@ -340,12 +378,74 @@ func _show_intro() -> void:
 	lines.append_array(extras.intro_lines(round_num))
 	if Net.is_online():
 		lines.append(["team", "Celui qui se fait attraper regarde les autres. Le round est gagné quand tous les survivants sont au canapé."])
+	if Net.is_online() and wife_pid != 0:
+		if Net.my_id() == wife_pid:
+			lines.insert(0, ["wife", "C'EST TOI LA FEMME ! Attrape tous les darons (au contact, ou en ouvrant leur cachette) avant qu'ils aient bu leurs bières.", Color(1, 0.5, 0.45)])
+		else:
+			lines.insert(0, ["wife", "%s joue ta femme ce soir... Méfie-toi, elle réfléchit !" % Net.player_name(wife_pid), Color(1, 0.5, 0.45)])
 	if round_num == 9:
 		lines.append(["house", "Au prochain round, l'étage s'ouvre..."])
 	lines.append(["alert", "Une seule vie : si elle t'attrape, c'est fini.", Color(1, 0.55, 0.5)])
 	var keys := "[%s] fouiller  ·  [%s] se cacher  ·  [%s] courir  ·  [%s] s'accroupir  ·  [%s] lancer un objet  ·  [%s] atout  ·  caméra : souris, flèches ou pavé tactile" % [Settings.key_name("interact"), Settings.key_name("hide"), Settings.key_name("sprint"), Settings.key_name("crouch"), Settings.key_name("use_item"), Settings.key_name("use_perk")]
 	hud.show_screen("ROUND %d" % round_num, chips, lines, "", keys,
 		_confirm_hint("Appuie sur ENTRÉE quand t'es prêt", "Appuie sur ENTRÉE quand toute l'équipe est prête"))
+
+
+func _teen_round() -> int:
+	if Net.is_online() and Net.players.size() > 1:
+		return 7
+	return 12
+
+
+func _dog_round() -> int:
+	if Net.is_online() and Net.players.size() > 1:
+		return 4
+	return 6
+
+
+## L'ado t'a vu : elle appelle sa mère (et sa grand-mère) là où tu es, ou devant ta cachette.
+func _on_denounced(pos: Vector3, spot) -> void:
+	trigger_event("denonce", true)
+	for w in wives:
+		if w.is_teen:
+			continue
+		if spot != null and is_instance_valid(spot):
+			w.check_hiding_spot(spot, false)
+		else:
+			w.alerted(pos)
+
+
+## Le chien flaire les darons qui portent des bières.
+func dog_targets() -> Array:
+	var out: Array = []
+	if not _local_dead and player.enabled and dog_has_beers(player):
+		out.append(player)
+	if Net.is_online():
+		for id in puppets:
+			var p = puppets[id]
+			if p.alive and dog_has_beers(p):
+				out.append(p)
+	return out
+
+
+func dog_has_beers(t) -> bool:
+	if t == player:
+		return player.beer_count > 0
+	if "peer_id" in t:
+		return int(_beers_by.get(t.peer_id, 0)) > 0
+	return false
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _net_dog(pos: Vector3, yaw: float, st: int) -> void:
+	if dog and is_instance_valid(dog):
+		dog.net_apply(pos, yaw, st)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_dog_pet() -> void:
+	if Net.is_host() and dog and is_instance_valid(dog):
+		dog._calm()
 
 
 func _mil_round() -> int:
@@ -382,6 +482,7 @@ func _time_for_round(r: int) -> float:
 
 ## Hôte / solo : tirage du round (bières, femmes, objets, bébé) — envoyé tel quel aux clients.
 func _make_round_data() -> Dictionary:
+	level.shuffle_layout(_layout_seed)
 	level.reset_spots()
 	var rtype := Director.round_type_for(round_num) if not _tutorial_round() else ""
 	if rtype == "or":
@@ -400,12 +501,15 @@ func _make_round_data() -> Dictionary:
 	wd.append([false, level.room_center(r1)])
 	if round_num >= _mil_round():
 		wd.append([true, level.room_center(level.random_room(["salon", r1]))])
-	return {"round": round_num, "beers": beer_idx, "wives": wd, "time": _time_for_round(round_num), "extras": extras.plan_round(round_num), "type": rtype, "golden": golden}
+	if round_num >= _teen_round():
+		wd.append([false, level.room_center(level.random_room(["salon", r1])), true])
+	return {"round": round_num, "beers": beer_idx, "wives": wd, "time": _time_for_round(round_num), "extras": extras.plan_round(round_num), "type": rtype, "golden": golden, "layout": _layout_seed, "dog": level.room_center(level.random_room(["salon"])) if round_num >= _dog_round() else Vector3.INF}
 
 
 func _begin_round(d: Dictionary) -> void:
 	round_num = int(d["round"])
 	_clear_wives()
+	level.shuffle_layout(int(d.get("layout", 0)))
 	level.reset_spots()
 	for i in d["beers"]:
 		level.spots[int(i)].has_beer = true
@@ -422,9 +526,10 @@ func _begin_round(d: Dictionary) -> void:
 	_menu_open = false
 	alive.clear()
 	for id in Net.player_ids():
-		alive[id] = true
+		if id != wife_pid:
+			alive[id] = true
 	for id in puppets:
-		puppets[id].set_alive(true)
+		puppets[id].set_alive(id != wife_pid)
 	_leave_spectator()
 
 	player.stand_at(level.couch_return_pos + _seat_off(), 0.0)
@@ -442,7 +547,29 @@ func _begin_round(d: Dictionary) -> void:
 	player.enabled = true
 
 	for w_d in d["wives"]:
-		_spawn_wife(bool(w_d[0]), w_d[1])
+		_spawn_wife(bool(w_d[0]), w_d[1], w_d.size() > 2 and bool(w_d[2]))
+	_beers_by.clear()
+	replay.clear()
+	if wife_pid != 0 and not wives.is_empty():
+		var cw: Wife = wives[0]
+		cw.controlled = true
+		if Net.is_host():
+			get_tree().create_timer(8.0, false).timeout.connect(_activate_wife.bind(cw))
+		if is_wife_local():
+			_start_wife_player(cw)
+		print("FEMMETEST moi=%d femme_jouée_par=%d contrôlée=%s locale=%s" % [Net.my_id(), wife_pid, cw.controlled, is_wife_local()])
+		if is_wife_local() and OS.get_cmdline_user_args().has("autojoin"):
+			_femme_test(cw)
+	var dp: Vector3 = d.get("dog", Vector3.INF)
+	if dp != Vector3.INF:
+		dog = Dog.new()
+		dog.main = self
+		dog.level = level
+		dog.process_mode = Node.PROCESS_MODE_PAUSABLE
+		dog.puppet = Net.is_online() and not Net.is_host()
+		add_child(dog)
+		dog.global_position = dp
+		level.set_layers(dog, 3)
 	_refresh_targets()
 	extras.start_round(round_num, d["extras"])
 	if OS.get_cmdline_user_args().has("coffre"):
@@ -484,13 +611,17 @@ func _begin_round(d: Dictionary) -> void:
 	else:
 		hud.flash_msg("Trouve les %d bières !" % beers_total, Color(1, 0.85, 0.3))
 	if _crowd:
+		# la foule de la télé arrive en fondu, discrète
+		_crowd.volume_db = -60.0
 		_crowd.play()
+		create_tween().tween_property(_crowd, "volume_db", -19.0, 2.5)
 
 
-func _spawn_wife(mil: bool, pos: Vector3) -> Wife:
+func _spawn_wife(mil: bool, pos: Vector3, teen: bool = false) -> Wife:
 	var w: Wife = Wife.new()
 	w.name = "Wife%d" % wives.size()
 	w.is_mother_in_law = mil
+	w.is_teen = teen
 	w.player = player
 	w.level = level
 	# Difficulté progressive : d = 0 au round 1, 1 vers le round 16 (montée lente au début)
@@ -518,6 +649,19 @@ func _spawn_wife(mil: bool, pos: Vector3) -> Wife:
 		w.wait_max = lerpf(5.0, 1.5, d)
 		w.check_prob = lerpf(0.05, 0.8, d)
 		w.calm_delay = lerpf(2.0, 6.0, d)
+	if teen:
+		# l'ado : lente, un casque sur les oreilles, mais de bons yeux... et une grande bouche
+		var dt := _difficulty(round_num)
+		w.speed_patrol = lerpf(0.9, 1.4, dt)
+		w.speed_chase = w.speed_patrol
+		w.view_dist = lerpf(5.5, 9.0, dt)
+		w.view_angle = lerpf(40.0, 60.0, dt)
+		w.detect_rate = lerpf(0.7, 1.6, dt)
+		w.hear_mult = 0.5
+		w.intuition = 0.0
+		w.check_prob = 0.0
+		w.wait_min = 3.0
+		w.wait_max = 7.0
 	w.position = pos
 	w.process_mode = Node.PROCESS_MODE_PAUSABLE
 	if Net.is_online() and not Net.is_host():
@@ -548,6 +692,7 @@ func _spawn_wife(mil: bool, pos: Vector3) -> Wife:
 	w.lost_player.connect(_on_lost_player)
 	w.distract_arrived.connect(extras.on_distract_arrived)
 	w.distract_done.connect(extras.on_distract_done)
+	w.denounced.connect(_on_denounced)
 	# au début du round, elle finit d'abord ce qu'elle faisait : répit plus long aux premiers rounds
 	if not _tutorial_round():
 		var grace := lerpf(20.0, 3.0, _difficulty(round_num))
@@ -582,6 +727,9 @@ func _vigilance_text(r: int) -> String:
 func _clear_wives() -> void:
 	if extras:
 		extras.end_round()
+	if dog and is_instance_valid(dog):
+		dog.queue_free()
+	dog = null
 	for w in wives:
 		w.queue_free()
 	wives.clear()
@@ -590,7 +738,7 @@ func _clear_wives() -> void:
 # ---------------------------------------------------------------- boucle
 
 func _process(delta: float) -> void:
-	if photo and photo.active:
+	if (photo and photo.active) or (replay and replay.active):
 		return
 	_vitrine_step(delta)
 	if _bench_on:
@@ -608,7 +756,7 @@ func _process(delta: float) -> void:
 			if Input.is_action_just_pressed("confirm"):
 				_on_confirm()
 		GS.GAME_OVER:
-			if Input.is_action_just_pressed("confirm"):
+			if Input.is_action_just_pressed("confirm") and get_viewport().gui_get_focus_owner() == null:
 				_on_retry()
 	if Net.is_online() and Net.in_game:
 		_net_send(delta)
@@ -691,8 +839,11 @@ func _update_playing(delta: float) -> void:
 		_heart_pulse = 1.0
 	hud.set_danger(_danger, _heart_pulse)
 	extras.update(delta)
+	if is_wife_local():
+		_wife_local_update(delta)
 	if _tuto < 0 and not _local_dead:
 		director.update(delta, Net.is_host())
+		replay.record(delta)
 	if Input.is_action_just_pressed("photo") and not Net.is_online() and _tuto < 0 and Engine.get_process_frames() > photo.left_frame + 1:
 		photo.enter()
 		return
@@ -839,6 +990,10 @@ func _fail(title: String, body: String, from_jumpscare: bool = false) -> void:
 	elif gs != GS.PLAYING:
 		return
 	gs = GS.GAME_OVER
+	_restore_cam()
+	if is_wife_local():
+		title = "VICTOIRE, MADAME !"
+		body = "Les darons n'auront pas leurs bières ce soir. Le match continue... sans eux."
 	_tuto = -1
 	hud.hide_tutorial()
 	extras.end_round()
@@ -879,7 +1034,8 @@ func _fail(title: String, body: String, from_jumpscare: bool = false) -> void:
 		["Score", str(score)],
 		["Meilleur score", str(Settings.best_score)],
 	]
-	menu.show_game_over(title, body + ("" if Net.is_online() else "\nCe soir, c'est jus de pomme."), stats, record)
+	_go_args = [title, body + ("" if Net.is_online() else "\nCe soir, c'est jus de pomme."), stats, record, from_jumpscare and replay.has_replay()]
+	menu.show_game_over(_go_args[0], _go_args[1], _go_args[2], _go_args[3], _go_args[4])
 	menu.set_online_client(Net.is_online() and not Net.is_host())
 
 
@@ -891,7 +1047,14 @@ func _round_won() -> void:
 	_round_won_screen(bonus)
 
 
+func _restore_cam() -> void:
+	if wife_cam and wife_cam.current:
+		player.camera.make_current()
+	hud.set_prompt("", 0.0)
+
+
 func _round_won_screen(bonus: int) -> void:
+	_restore_cam()
 	var caps := director.on_round_won(beers_total, Net.is_online(), not extras.obj.is_empty() and extras.obj.get("done", false))
 	director.end_round()
 	if _crowd:
@@ -909,7 +1072,7 @@ func _round_won_screen(bonus: int) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	hud.set_gameplay_visible(false)
 	hud.set_danger(0.0, 0.0)
-	hud.show_overlay("SANTÉ !",
+	hud.show_overlay("RATÉ... ILS ONT LEURS BIÈRES" if is_wife_local() else "SANTÉ !",
 		"Toutes les bières sont sur la table basse et le match reprend.\n\nBières : %d x 100\nBonus temps : %d\nBonus round : %d\n\nScore : %d\n\n+%d capsules  (total : %d)" % [beers_total, bonus, 250 * round_num, score, caps, Progress.capsules],
 		_confirm_hint("Appuie sur ENTRÉE pour la mi-temps suivante", "Appuie sur ENTRÉE pour la mi-temps suivante (toute l'équipe)"))
 
@@ -991,7 +1154,7 @@ func _alive_count() -> int:
 
 func _team_on_couch() -> bool:
 	var c := level.couch_return_pos
-	if not _local_dead:
+	if not _local_dead and not is_wife_local():
 		if player.hidden_in != null or Vector2(player.global_position.x - c.x, player.global_position.z - c.z).length() > 2.4:
 			return false
 	for id in puppets:
@@ -1061,6 +1224,8 @@ func _build_puppets() -> void:
 
 
 func _clear_puppets() -> void:
+	if voice:
+		voice.clear()
 	for id in puppets:
 		if is_instance_valid(puppets[id]):
 			puppets[id].queue_free()
@@ -1099,12 +1264,13 @@ func _on_mp_launch() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("round"):
 			r = maxi(1, int(a.substr(5)))
-	_net_start_run.rpc(r, Net.players.size() > 1)
+	_net_start_run.rpc(r, Net.players.size() > 1, menu.wife_choice if Net.players.has(menu.wife_choice) else 0)
 
 
 @rpc("authority", "call_local", "reliable")
-func _net_start_run(start_round: int, big: bool) -> void:
+func _net_start_run(start_round: int, big: bool, wpid: int = 0) -> void:
 	Net.in_game = true
+	wife_pid = wpid
 	_set_map(big)
 	_build_puppets()
 	_on_play()
@@ -1174,6 +1340,8 @@ func _net_send(delta: float) -> void:
 		for w in wives:
 			wd.append([w.global_position, w.rotation.y, w.state, w.suspicion])
 		_net_wives.rpc(wd)
+		if dog and is_instance_valid(dog):
+			_net_dog.rpc(dog.global_position, dog.rotation.y, dog.state)
 		_tick_t -= 0.05
 		if _tick_t <= 0.0:
 			_tick_t = 0.5
@@ -1240,6 +1408,7 @@ func _register_search(idx: int, found: bool, from_id: int) -> void:
 		sp.search()
 	_net_spot_mark.rpc(idx, from_id)
 	if found and sp.has_beer:
+		_beers_by[from_id] = int(_beers_by.get(from_id, 0)) + 1
 		beers_found += 1
 		total_beers += 1
 		_net_beers.rpc(beers_found, beers_total, total_beers, Net.player_name(from_id))
@@ -1426,6 +1595,10 @@ func _resume_online() -> void:
 func _debug_autolaunch() -> void:
 	if Net.is_online() and Net.is_host() and Net.players.size() >= 2 and not Net.in_game:
 		Net.lobby_changed.disconnect(_debug_autolaunch)
+		if OS.get_cmdline_user_args().has("femme"):
+			for id in Net.player_ids():
+				if id != 1:
+					menu.wife_choice = id
 		get_tree().create_timer(1.5).timeout.connect(_on_mp_launch)
 		get_tree().create_timer(4.0).timeout.connect(_on_confirm)
 
@@ -1469,6 +1642,12 @@ func _set_map(big: bool) -> void:
 func _input(event: InputEvent) -> void:
 	if gs != GS.PLAYING or _menu_open or menu.is_open():
 		return
+	if is_wife_local():
+		var mm := event as InputEventMouseMotion
+		if mm and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			var sens := 0.0022 * Settings.sensitivity
+			_wife_yaw -= mm.relative.x * sens
+			_wife_pitch = clampf(_wife_pitch - mm.relative.y * sens * (-1.0 if Settings.invert_y else 1.0), -1.2, 1.0)
 	var mb := event as InputEventMouseButton
 	if mb and mb.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -1844,6 +2023,95 @@ func _bench_finish() -> void:
 # ---------------------------------------------------------------- événements aléatoires
 
 ## Hôte / solo : lance ou arrête un événement chez tout le monde.
+func _on_replay() -> void:
+	if gs != GS.GAME_OVER:
+		return
+	replay.play(func(): menu.show_game_over(_go_args[0], _go_args[1], _go_args[2], _go_args[3], _go_args[4]))
+
+
+func is_wife_local() -> bool:
+	return Net.is_online() and wife_pid != 0 and Net.my_id() == wife_pid
+
+
+func _start_wife_player(w: Wife) -> void:
+	player.enabled = false
+	player.sit_on_couch(level.couch_sit_pos + Vector3(0, -30.0, 0))
+	player.enabled = false
+	_wife_yaw = w.rotation.y
+	_wife_pitch = 0.0
+	_wife_stamina = 1.0
+	w.rig.neck.visible = false
+	wife_cam.fov = Settings.fov
+	wife_cam.make_current()
+	hud.flash_msg("TU ES LA FEMME ! Attrape les darons avant qu'ils boivent leurs bières.  [%s] courir · [%s] ouvrir une cachette · tu bouges dans 8 s" % [Settings.key_name("sprint"), Settings.key_name("interact")], Color(1, 0.5, 0.45), 6.0)
+
+
+func _wife_local_update(delta: float) -> void:
+	if wives.is_empty():
+		return
+	var w: Wife = wives[0]
+	if not is_instance_valid(w):
+		return
+	var kx := Input.get_axis("look_left", "look_right")
+	var ky := Input.get_axis("look_up", "look_down")
+	_wife_yaw -= kx * 2.4 * Settings.key_look_speed * delta
+	_wife_pitch = clampf(_wife_pitch - ky * 1.8 * Settings.key_look_speed * delta, -1.2, 1.0)
+	var dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var sprint := Input.is_action_pressed("sprint")
+	var run := sprint and _wife_stamina > 0.05 and dir.length() > 0.1
+	_wife_stamina = clampf(_wife_stamina + (-0.22 if run else 0.14) * delta, 0.0, 1.0)
+	hud.set_stamina(_wife_stamina, _wife_stamina < 0.05)
+	if Net.is_host():
+		w.ctrl_dir = dir
+		w.ctrl_yaw = _wife_yaw
+		w.ctrl_sprint = sprint
+	else:
+		_wife_send_t -= delta
+		if _wife_send_t <= 0.0:
+			_wife_send_t = 0.05
+			_net_wife_input.rpc_id(1, dir, _wife_yaw, sprint)
+	if Input.is_action_just_pressed("interact"):
+		if Net.is_host():
+			_wife_open()
+		else:
+			_net_wife_open.rpc_id(1)
+	wife_cam.global_position = w.head_position() + Vector3(0, 0.02, 0) - Basis(Vector3.UP, _wife_yaw).z * 0.12
+	wife_cam.rotation = Vector3(_wife_pitch, _wife_yaw, 0)
+	hud.set_prompt("Tu es la femme — %s : courir · %s : ouvrir la cachette devant toi" % [Settings.key_name("sprint"), Settings.key_name("interact")], 0.0)
+
+
+func _wife_open() -> void:
+	if wives.is_empty() or not wives[0].controlled or not wives[0].active:
+		return
+	var res: String = wives[0].controlled_open(level.spots)
+	if res == "empty":
+		if wife_pid == Net.my_id():
+			hud.flash_msg("Personne là-dedans...", Color(0.85, 0.85, 0.9), 1.4)
+		else:
+			_net_wife_msg.rpc_id(wife_pid, "Personne là-dedans...")
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func _net_wife_input(dir: Vector2, yaw: float, sprint: bool) -> void:
+	if not Net.is_host() or multiplayer.get_remote_sender_id() != wife_pid or wives.is_empty():
+		return
+	var w: Wife = wives[0]
+	w.ctrl_dir = dir
+	w.ctrl_yaw = yaw
+	w.ctrl_sprint = sprint
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_wife_open() -> void:
+	if Net.is_host() and multiplayer.get_remote_sender_id() == wife_pid:
+		_wife_open()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _net_wife_msg(text: String) -> void:
+	hud.flash_msg(text, Color(0.85, 0.85, 0.9), 1.4)
+
+
 func is_playing() -> bool:
 	return gs == GS.PLAYING
 
@@ -1871,7 +2139,7 @@ func _build_crowd() -> void:
 	_crowd.bus = &"Ambiance"
 	_crowd.unit_size = 4.0
 	_crowd.max_distance = 30.0
-	_crowd.volume_db = -4.0
+	_crowd.volume_db = -60.0
 	_crowd.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(_crowd)
 	_place_crowd()
@@ -1880,3 +2148,95 @@ func _build_crowd() -> void:
 func _place_crowd() -> void:
 	if _crowd and level and level.tv_glow:
 		_crowd.global_position = level.tv_glow.global_position
+
+
+# ---------------------------------------------------------------- test automatique (argument « autotest »)
+
+var _at_log: Array = []
+var _at_denounced := false
+
+
+func _femme_test(w: Wife) -> void:
+	await get_tree().create_timer(9.0).timeout
+	var p0 := w.global_position
+	for i in 40:
+		if Net.is_host():
+			break
+		_net_wife_input.rpc_id(1, Vector2(0, -1), _wife_yaw, true)
+		await get_tree().create_timer(0.05).timeout
+	await get_tree().create_timer(0.5).timeout
+	print("FEMMETEST déplacement de la femme pilotée : %.2f m" % w.global_position.distance_to(p0))
+
+
+func _at(msg: String) -> void:
+	_at_log.append(msg)
+	print("AUTOTEST ", msg)
+
+
+func _at_wait(sec: float) -> void:
+	await get_tree().create_timer(sec, true, false, true).timeout
+
+
+func _autotest() -> void:
+	_at("Lang : " + Lang.lang)
+	var old_lang := Lang.lang
+	Lang.lang = "en"
+	_at("EN1 " + Lang.t("Capsules : 0   ·   Succès : 0 / 16"))
+	_at("EN2 " + Lang.t("Trouve les 3 bières !"))
+	_at("EN3 " + Lang.t("Une bière dans la commode !  (1/3)"))
+	_at("EN4 " + Lang.t("Toutes les bières sont sur la table basse et le match reprend.\n\nBières : 3 x 100\nBonus temps : 2000\nBonus round : 250\n\nScore : 2550\n\n+30 capsules  (total : 30)"))
+	Lang.lang = old_lang
+	_set_map(false)
+	_on_play()
+	round_num = 12
+	_debug_run = true
+	_show_intro()
+	_on_confirm()
+	await _at_wait(1.0)
+	var teen: Wife = null
+	for w in wives:
+		if w.is_teen:
+			teen = w
+	_at("Round 12 : femmes=%d ado=%s chien=%s" % [wives.size(), teen != null, dog != null])
+	var moved := 0
+	for sp in level.spots:
+		if level._orig_xf.has(sp) and sp.global_transform.origin.distance_to(level._orig_xf[sp].origin) > 0.05:
+			moved += 1
+	_at("Meubles déplacés : %d (graine %d)" % [moved, _layout_seed])
+	# l'ado voit le daron
+	for w in wives:
+		w.active = false
+	if teen:
+		teen.denounced.connect(func(_p, _s): _at_denounced = true)
+		teen.activate()
+		var fwd := -teen.global_transform.basis.z
+		fwd.y = 0.0
+		player.stand_at(teen.global_position + fwd.normalized() * 2.0, 0.0)
+		player.look_at_point(teen.head_position())
+		await _at_wait(4.0)
+		_at("Ado a dénoncé : %s" % _at_denounced)
+		teen.active = false
+	# le chien flaire les bières
+	if dog:
+		player.beer_count = 2
+		var dp := dog.global_position
+		player.stand_at(dp + Vector3(2.5, 0, 0), 0.0)
+		await _at_wait(4.0)
+		_at("Chien : état=%d (2=suit, 3=aboie) distance=%.1f" % [dog.state, dog.global_position.distance_to(player.global_position)])
+	# attrape -> replay
+	var w0: Wife = wives[0]
+	w0.active = true
+	w0.player = player
+	w0.global_position = player.global_position + Vector3(0.8, 0, 0)
+	w0._catch()
+	await _at_wait(3.0)
+	_at("Game over : %s, replay dispo : %s" % [gs == GS.GAME_OVER, replay.has_replay()])
+	_on_replay()
+	await _at_wait(2.0)
+	_at("Replay en cours : %s" % replay.active)
+	await _at_wait(10.0)
+	_at("Replay fini : %s" % (not replay.active))
+	var f := FileAccess.open("res://autotest.txt", FileAccess.WRITE)
+	if f:
+		f.store_string("\n".join(_at_log))
+	Reporter.clean_quit()

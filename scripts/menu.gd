@@ -8,6 +8,7 @@ signal resume_pressed
 signal main_menu_pressed
 signal retry_pressed
 signal mp_launch_pressed
+signal replay_pressed
 
 var root: Control
 var dim: ColorRect
@@ -48,12 +49,17 @@ var _mp_upnp: Label
 var _mp_ip_row: Control
 var _mp_ip: LineEdit
 var _mp_launch: Button
+var _mp_wife_btn: Button
+## 0 = la femme est jouée par l'ordinateur, sinon id réseau du joueur qui l'incarne
+var wife_choice := 0
 var _mp_wait: Label
 var _mp_leave: Button
 var _go_retry: Button
+var _go_replay: Button
 var _notice: Label
 var _pause_info: Label
 var _fxl: Label
+var _vvl: Label
 var _aml: Label
 var _tsl: Label
 var shop_panel: Control
@@ -92,6 +98,7 @@ func _ready() -> void:
 	_build_achievements()
 	hide_all()
 	Progress.capsules_changed.connect(func(_t): _refresh_caps())
+	Lang.changed.connect(_refresh_caps)
 	Net.lobby_changed.connect(_refresh_lobby)
 	Net.hosted.connect(_on_hosted)
 	Net.upnp_finished.connect(_on_upnp_finished)
@@ -135,8 +142,15 @@ func _make_theme() -> Theme:
 	t.set_constant("outline_size", "Label", 4)
 	t.set_font_size("font_size", "Label", 22)
 	t.set_font_size("font_size", "CheckBox", 22)
-	for st in ["normal", "hover", "pressed", "focus", "hover_pressed"]:
+	for st in ["normal", "hover", "pressed", "hover_pressed"]:
 		t.set_stylebox(st, "CheckBox", StyleBoxEmpty.new())
+	var cf := StyleBoxFlat.new()
+	cf.bg_color = Color(1, 1, 1, 0.08)
+	cf.border_color = Color(1.0, 0.85, 0.4)
+	cf.set_border_width_all(2)
+	cf.set_corner_radius_all(8)
+	t.set_stylebox("focus", "CheckBox", cf)
+	t.set_stylebox("focus", "HSlider", cf)
 	t.set_color("font_hover_color", "CheckBox", Color(1.0, 0.85, 0.4))
 	t.set_color("font_pressed_color", "CheckBox", Color.WHITE)
 	t.set_color("font_hover_pressed_color", "CheckBox", Color(1.0, 0.85, 0.4))
@@ -273,6 +287,8 @@ func _build_gameover() -> void:
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 18)
+	_go_replay = _button("REVOIR", func(): replay_pressed.emit(), 200.0)
+	row.add_child(_go_replay)
 	_go_retry = _button("REJOUER", func(): retry_pressed.emit(), 220.0)
 	row.add_child(_go_retry)
 	row.add_child(_button("MENU", func(): main_menu_pressed.emit(), 200.0))
@@ -281,18 +297,19 @@ func _build_gameover() -> void:
 
 
 ## stats : liste de paires [libellé, valeur].
-func show_game_over(title: String, cause: String, stats: Array, record_text: String) -> void:
+func show_game_over(title: String, cause: String, stats: Array, record_text: String, can_replay: bool = false) -> void:
 	hide_all()
+	_go_replay.visible = can_replay
 	dim.visible = true
 	dim.color = Color(0.15, 0.0, 0.0, 0.6)
 	gameover_panel.visible = true
-	_go_title.text = title
-	_go_cause.text = cause
+	_go_title.text = Lang.t(title)
+	_go_cause.text = Lang.t(cause)
 	for ch in _go_stats.get_children():
 		ch.queue_free()
 	for pair in stats:
 		var k := Label.new()
-		k.text = str(pair[0])
+		k.text = Lang.t(str(pair[0]))
 		k.add_theme_color_override("font_color", Color(0.8, 0.8, 0.85))
 		k.add_theme_font_size_override("font_size", 24)
 		_go_stats.add_child(k)
@@ -302,7 +319,7 @@ func show_game_over(title: String, cause: String, stats: Array, record_text: Str
 		val.add_theme_color_override("font_color", Color(1.0, 0.85, 0.3))
 		val.add_theme_font_size_override("font_size", 26)
 		_go_stats.add_child(val)
-	_go_record.text = record_text
+	_go_record.text = Lang.t(record_text)
 	_go_record.visible = record_text != ""
 
 
@@ -327,6 +344,7 @@ func _build_options() -> void:
 	v.add_theme_constant_override("separation", 10)
 	scroll.add_child(v)
 
+	v.add_child(_cycle_row("Langue", func() -> String: return Lang.lang_name(), func(): Lang.next_lang()))
 	v.add_child(_section("Contrôles"))
 	_sens_label = _slider_row(v, "Sensibilité souris", 0.2, 3.0, 0.05, Settings.sensitivity, func(val: float):
 		Settings.sensitivity = val
@@ -384,6 +402,19 @@ func _build_options() -> void:
 		_aml.text = "%d%%" % int(val * 100.0)
 		Settings.save_settings())
 	_aml.text = "%d%%" % int(Settings.ambience_volume * 100.0)
+	v.add_child(_cycle_row("Chat vocal (en ligne)", func() -> String: return Settings.VOICE_NAMES[Settings.voice_mode] + ("  [%s]" % Settings.key_name("talk") if Settings.voice_mode == 0 else ""), func():
+		Settings.voice_mode = (Settings.voice_mode + 1) % 3
+		Settings.save_settings()))
+	_vvl = _slider_row(v, "Volume des voix", 0.0, 2.0, 0.05, Settings.voice_volume, func(val: float):
+		Settings.voice_volume = val
+		_vvl.text = "%d%%" % int(val * 100.0)
+		Settings.save_settings())
+	_vvl.text = "%d%%" % int(Settings.voice_volume * 100.0)
+	var rfc := CheckBox.new()
+	rfc.text = "Meubles placés au hasard à chaque partie"
+	rfc.button_pressed = Settings.random_furniture
+	rfc.toggled.connect(_on_access_toggle.bind("random_furniture"))
+	v.add_child(rfc)
 	var fpsc := CheckBox.new()
 	fpsc.text = "Afficher le compteur d'images/s"
 	fpsc.button_pressed = Settings.show_fps
@@ -462,10 +493,10 @@ func _cycle_row(label: String, get_text: Callable, next: Callable) -> HBoxContai
 	var b := Button.new()
 	b.custom_minimum_size = Vector2(240, 44)
 	b.add_theme_font_size_override("font_size", 22)
-	b.text = get_text.call()
+	b.text = Lang.t(get_text.call())
 	b.pressed.connect(func():
 		next.call()
-		b.text = get_text.call())
+		b.text = Lang.t(get_text.call()))
 	row.add_child(b)
 	return row
 
@@ -518,6 +549,25 @@ func _input(event: InputEvent) -> void:
 			_refresh_bindings()
 			get_viewport().set_input_as_handled()
 		return
+	# Manette : le premier bouton prend le focus, B = retour
+	var joy := event is InputEventJoypadButton or (event is InputEventJoypadMotion and absf((event as InputEventJoypadMotion).axis_value) > 0.5)
+	if joy and is_open():
+		if get_viewport().gui_get_focus_owner() == null:
+			var pnl := _active_panel()
+			if pnl:
+				_focus_first(pnl)
+				get_viewport().set_input_as_handled()
+				return
+		var jb := event as InputEventJoypadButton
+		if jb and jb.pressed and jb.button_index == JOY_BUTTON_B:
+			if options_panel.visible:
+				_close_options()
+			elif shop_panel.visible or ach_panel.visible or multi_panel.visible:
+				show_main()
+			elif pause_panel.visible:
+				resume_pressed.emit()
+			get_viewport().set_input_as_handled()
+			return
 	if event.is_action_pressed("pause"):
 		if options_panel.visible:
 			_close_options()
@@ -525,6 +575,28 @@ func _input(event: InputEvent) -> void:
 		elif pause_panel.visible:
 			resume_pressed.emit()
 			get_viewport().set_input_as_handled()
+
+
+func _active_panel() -> Control:
+	for p in [options_panel, shop_panel, ach_panel, multi_panel, pause_panel, gameover_panel, main_panel]:
+		if p and p.visible:
+			return p
+	return null
+
+
+func _focus_first(n: Node) -> bool:
+	for c in n.get_children():
+		if c is BaseButton and c.is_visible_in_tree() and not c.disabled and c.focus_mode != Control.FOCUS_NONE:
+			c.grab_focus()
+			return true
+		if _focus_first(c):
+			return true
+	return false
+
+
+## Une manette est-elle branchée ? (on donne alors le focus au premier bouton de chaque écran)
+func _pad() -> bool:
+	return not Input.get_connected_joypads().is_empty()
 
 
 # ---------------------------------------------------------------- API
@@ -552,6 +624,8 @@ func show_main() -> void:
 	dim.visible = true
 	dim.color = Color(0.04, 0.03, 0.06, 0.45)
 	main_panel.visible = true
+	if _pad():
+		_focus_first.call_deferred(main_panel)
 
 
 func show_pause() -> void:
@@ -559,6 +633,8 @@ func show_pause() -> void:
 	dim.visible = true
 	dim.color = Color(0.04, 0.03, 0.06, 0.65)
 	pause_panel.visible = true
+	if _pad():
+		_focus_first.call_deferred(pause_panel)
 
 
 func show_options(from_pause: bool) -> void:
@@ -727,6 +803,9 @@ func _build_multi() -> void:
 	pcard.add_child(_mp_plist)
 	_mp_wait = _small_label("En attente que l'hôte lance la partie...", 17, Color(0.75, 0.95, 1.0), 310)
 	pcard.add_child(_mp_wait)
+	pcard.add_child(_small_label("Qui joue la femme ?", 17, Color(1.0, 0.82, 0.25)))
+	_mp_wife_btn = _small_button("L'ordinateur", _cycle_wife, 310)
+	pcard.add_child(_mp_wife_btn)
 	var icard := _card(lobby, "key", "CODE D'INVITATION", 520)
 	_mp_inv_row = icard.get_parent()
 	var code_box := PanelContainer.new()
@@ -780,7 +859,7 @@ func show_multi() -> void:
 
 func show_notice(text: String) -> void:
 	show_main()
-	_notice.text = text
+	_notice.text = Lang.t(text)
 
 
 ## En ligne, seul l'hôte peut relancer une partie.
@@ -801,12 +880,12 @@ func _on_host_pressed() -> void:
 	var p := int(_mp_port.text) if _mp_port.text.is_valid_int() else 7777
 	Settings.host_port = p
 	Settings.save_settings()
-	_mp_status.text = "Création de la partie..."
+	_mp_status.text = Lang.t("Création de la partie...")
 	Net.host(n, p)
 
 
 func _on_hosted(ok: bool, message: String) -> void:
-	_mp_status.text = "Partie créée ! Envoie ton code à tes amis." if ok else message
+	_mp_status.text = Lang.t("Partie créée ! Envoie ton code à tes amis." if ok else message)
 	_refresh_lobby()
 
 
@@ -814,25 +893,40 @@ func _on_join_pressed() -> void:
 	var n := _save_name()
 	Settings.last_code = _mp_code.text.strip_edges()
 	Settings.save_settings()
-	_mp_status.text = "Connexion à l'hôte..."
+	_mp_status.text = Lang.t("Connexion à l'hôte...")
 	Net.join(_mp_code.text, n)
 
 
 func _on_joined() -> void:
-	_mp_status.text = "Connecté ! Tu es dans le salon."
+	_mp_status.text = Lang.t("Connecté ! Tu es dans le salon.")
 	_refresh_lobby()
 
 
 func _on_join_failed(reason: String) -> void:
-	_mp_status.text = reason
+	_mp_status.text = Lang.t(reason)
 	_refresh_lobby()
 
 
 func _on_leave_pressed() -> void:
 	var was_host := Net.is_host()
 	Net.close()
-	_mp_status.text = "Partie fermée." if was_host else "Tu as quitté le salon."
+	_mp_status.text = Lang.t("Partie fermée." if was_host else "Tu as quitté le salon.")
 	_refresh_lobby()
+
+
+func _cycle_wife() -> void:
+	var ids: Array = [0]
+	for id in Net.player_ids():
+		ids.append(id)
+	var i := ids.find(wife_choice)
+	wife_choice = ids[(i + 1) % ids.size()]
+	_refresh_wife_btn()
+
+
+func _refresh_wife_btn() -> void:
+	if not Net.players.has(wife_choice):
+		wife_choice = 0
+	_mp_wife_btn.text = Lang.t("L'ordinateur") if wife_choice == 0 else Lang.t("%s (contre les darons)" % Net.player_name(wife_choice))
 
 
 func _refresh_lobby() -> void:
@@ -849,6 +943,9 @@ func _refresh_lobby() -> void:
 	_mp_leave.visible = online
 	_mp_leave.text = "FERMER LA PARTIE" if host else "QUITTER LE SALON"
 	_mp_wait.visible = online and not host
+	_mp_wife_btn.visible = host and Net.players.size() >= 2
+	if _mp_wife_btn.visible:
+		_refresh_wife_btn()
 	if not online:
 		return
 	for ch in _mp_plist.get_children():
@@ -885,7 +982,7 @@ func _refresh_lobby() -> void:
 
 func _copy_code() -> void:
 	DisplayServer.clipboard_set(Net.invite_code)
-	_mp_status.text = "Code copié ! Envoie-le à tes amis (Discord, SMS...)."
+	_mp_status.text = Lang.t("Code copié ! Envoie-le à tes amis (Discord, SMS...).")
 
 
 func _paste_code() -> void:
@@ -894,9 +991,9 @@ func _paste_code() -> void:
 
 func _validate_ip() -> void:
 	if Net.set_public_ip(_mp_ip.text):
-		_mp_status.text = "Code mis à jour avec ton IP publique."
+		_mp_status.text = Lang.t("Code mis à jour avec ton IP publique.")
 	else:
-		_mp_status.text = "Adresse IPv4 invalide."
+		_mp_status.text = Lang.t("Adresse IPv4 invalide.")
 
 
 func _on_upnp_finished(_ok: bool, _msg: String) -> void:
@@ -916,9 +1013,9 @@ func _on_report_bug() -> void:
 func _refresh_caps() -> void:
 	var t := "Capsules : %d" % Progress.capsules
 	if _main_caps:
-		_main_caps.text = t + "   ·   Succès : %d / %d" % [Progress.unlocked.size(), Progress.ACHIEVEMENTS.size()]
+		_main_caps.text = Lang.t(t + "   ·   Succès : %d / %d" % [Progress.unlocked.size(), Progress.ACHIEVEMENTS.size()])
 	if _shop_caps:
-		_shop_caps.text = t
+		_shop_caps.text = Lang.t(t)
 
 
 func _panel_box(w: float, h: float, title: String, col: Color) -> VBoxContainer:
@@ -1075,7 +1172,7 @@ func _refresh_shop() -> void:
 			b = _small_button("Équiper", _on_shop_equip.bind(id), 200.0)
 		else:
 			var price := int(it["price"])
-			b = _small_button("Acheter  %d" % price, _on_shop_buy.bind(id), 200.0)
+			b = _small_button(Lang.t("Acheter  %d" % price), _on_shop_buy.bind(id), 200.0)
 			b.disabled = Progress.capsules < price
 		row.add_child(b)
 		_shop_list.add_child(row)
@@ -1119,7 +1216,7 @@ func show_achievements() -> void:
 	ach_panel.visible = true
 	for c in _ach_list.get_children():
 		c.queue_free()
-	_ach_count.text = "%d / %d débloqués" % [Progress.unlocked.size(), Progress.ACHIEVEMENTS.size()]
+	_ach_count.text = Lang.t("%d / %d débloqués" % [Progress.unlocked.size(), Progress.ACHIEVEMENTS.size()])
 	for id in Progress.ACHIEVEMENTS:
 		var a: Array = Progress.ACHIEVEMENTS[id]
 		var got: bool = Progress.unlocked.has(id)
@@ -1134,5 +1231,5 @@ func show_achievements() -> void:
 		col.add_child(_small_label(str(a[0]), 22, Color(1.0, 0.85, 0.35) if got else Color(0.75, 0.75, 0.8)))
 		col.add_child(_small_label(str(a[1]), 17, Color(0.85, 0.85, 0.9) if got else Color(0.55, 0.55, 0.6)))
 		row.add_child(col)
-		row.add_child(_small_label(("✔  +%d" if got else "+%d capsules") % int(a[2]), 19, Color(0.5, 1, 0.5) if got else Color(0.6, 0.6, 0.65)))
+		row.add_child(_small_label(Lang.t(("✔  +%d" if got else "+%d capsules") % int(a[2])), 19, Color(0.5, 1, 0.5) if got else Color(0.6, 0.6, 0.65)))
 		_ach_list.add_child(row)

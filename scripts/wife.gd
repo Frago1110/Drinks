@@ -8,6 +8,8 @@ signal chase_started
 signal lost_player
 signal distract_arrived(w)
 signal distract_done(w, kind: String)
+## L'ado : elle ne t'attrape pas, elle te dénonce (position, et la cachette si elle t'a vu y entrer)
+signal denounced(pos: Vector3, spot)
 
 const MU = preload("res://scripts/mesh_util.gd")
 const SFX = preload("res://scripts/sfx.gd")
@@ -37,6 +39,24 @@ const LINES_WIFE := {
 	"telephone": ["Allô ? Ah, maman !", "Allô Josiane ? Tu ne devineras jamais...", "Oui... oui... non mais attends..."],
 }
 
+const LINES_TEEN := {
+	"hear": ["Hein ?", "Papa ?", "C'est quoi ce bruit..."],
+	"look": ["Euh... papa ?", "Attends, t'es où là ?"],
+	"chase": ["MAMAAAN ! PAPA EST LÀ !", "MAMAN ! IL CHERCHE LES BIÈRES !", "MAMAN ! VIENS VOIR !"],
+	"search": ["Bof...", "Il est pas là."],
+	"check": ["MAMAN ! IL S'EST CACHÉ LÀ-DEDANS !", "MAMAN ! IL EST DANS LE PLACARD !"],
+	"empty": ["Bon."],
+	"lost": ["Pfff, il est parti."],
+	"idle": ["Trop nul ce match...", "J'ai plus de batterie...", "Mdr cette vidéo", "Quelqu'un a vu mon chargeur ?"],
+	"caught": ["Grillé !"],
+	"baby": ["Oh non, le petit pleure..."],
+	"comfort": ["Chut..."],
+	"item": ["C'est quoi ce truc ?"],
+	"item_done": ["Bref."],
+	"livreur": ["C'est pour moi ?"],
+	"telephone": ["Allô ?"],
+}
+
 const LINES_MIL := {
 	"hear": ["Qui va là ?", "C'est encore lui, je parie..."],
 	"look": ["Tiens tiens tiens...", "Je t'ai à l'œil, mon gendre."],
@@ -56,6 +76,15 @@ const LINES_MIL := {
 }
 
 var is_mother_in_law := false
+var is_teen := false
+## Femme incarnée par un joueur (mode « un contre tous ») : l'IA est coupée
+var controlled := false
+var ctrl_dir := Vector2.ZERO
+var ctrl_yaw := 0.0
+var ctrl_sprint := false
+var stamina := 1.0
+var _teen_cool := 0.0
+var _yell_t := 0.0
 var speed_patrol := 1.6
 var speed_chase := 3.3
 var view_dist := 7.0
@@ -152,10 +181,13 @@ func _ready() -> void:
 func _build_model() -> void:
 	_model = Node3D.new()
 	add_child(_model)
-	_model.scale = Vector3.ONE * (0.96 if is_mother_in_law else 1.03)
+	_model.scale = Vector3.ONE * (0.92 if is_teen else (0.96 if is_mother_in_law else 1.03))
 	rig = Rig.new()
 	_model.add_child(rig)
-	rig.setup(Rig.K.MIL if is_mother_in_law else Rig.K.WIFE, Color(0.52, 0.27, 0.6) if is_mother_in_law else Color(0.82, 0.22, 0.27))
+	if is_teen:
+		rig.setup(Rig.K.TEEN, Color(0.35, 0.75, 0.55))
+	else:
+		rig.setup(Rig.K.MIL if is_mother_in_law else Rig.K.WIFE, Color(0.52, 0.27, 0.6) if is_mother_in_law else Color(0.82, 0.22, 0.27))
 	rig.footstep.connect(_on_footstep)
 
 	_bubble = Label3D.new()
@@ -180,6 +212,8 @@ func _build_model() -> void:
 
 
 func speaker_name() -> String:
+	if is_teen:
+		return "Ta fille"
 	return "Ta belle-mère" if is_mother_in_law else "Ta femme"
 
 
@@ -213,6 +247,9 @@ func _physics_process(delta: float) -> void:
 		velocity.y -= 18.0 * delta
 	else:
 		velocity.y = 0.0
+	if controlled:
+		_controlled_step(delta)
+		return
 
 	_update_vision(delta)
 	_force_path = maxf(0.0, _force_path - delta)
@@ -320,6 +357,13 @@ func _physics_process(delta: float) -> void:
 
 
 func _update_vision(delta: float) -> void:
+	if is_teen and _teen_cool > 0.0:
+		# elle vient de te dénoncer : elle retourne à son téléphone un moment
+		_teen_cool -= delta
+		can_see = false
+		suspicion = maxf(0.0, suspicion - delta)
+		_mark.text = ""
+		return
 	can_see = _check_sight()
 	if can_see:
 		time_since_seen = 0.0
@@ -436,7 +480,7 @@ func _direct_clear(target: Vector3) -> bool:
 
 
 func _check_catch() -> void:
-	if not active or not _valid_target(player):
+	if is_teen or not active or not _valid_target(player):
 		return
 	if _flat_dist(player.global_position) < 1.05 and can_see:
 		_catch()
@@ -494,6 +538,9 @@ func _enter_look() -> void:
 
 
 func _enter_chase() -> void:
+	if is_teen:
+		_denounce(player.global_position if player else global_position, null)
+		return
 	var was_chasing := state == S.CHASE
 	if check_spot:
 		check_spot.close_doors()
@@ -503,6 +550,78 @@ func _enter_chase() -> void:
 	if not was_chasing:
 		_say("chase", true)
 		chase_started.emit()
+
+
+## Pilotée par un joueur : déplacement, course limitée par l'endurance, attrape au contact.
+func _controlled_step(delta: float) -> void:
+	var run := ctrl_sprint and stamina > 0.05 and ctrl_dir.length() > 0.1
+	stamina = clampf(stamina + (-0.22 if run else 0.14) * delta, 0.0, 1.0)
+	var spd := 4.4 if run else 2.5
+	var b := Basis(Vector3.UP, ctrl_yaw)
+	var dir := b * Vector3(ctrl_dir.x, 0, ctrl_dir.y)
+	velocity.x = dir.x * spd
+	velocity.z = dir.z * spd
+	rotation.y = ctrl_yaw
+	state = S.CHASE if run else S.PATROL
+	suspicion = 1.0 if run else 0.0
+	_set_angry(run)
+	_mark.text = ""
+	move_and_slide()
+	# attrape au contact (pas à travers les meubles)
+	for t in targets:
+		if _valid_target(t) and t.hidden_in == null and not t.ghost and _flat_dist(t.global_position) < 1.0:
+			player = t
+			can_see = true
+			_catch()
+			break
+	_animate(delta)
+
+
+## Le joueur-femme ouvre la cachette devant elle : si un daron est dedans, il est attrapé.
+func controlled_open(spots: Array) -> String:
+	var fwd := -Basis(Vector3.UP, ctrl_yaw).z
+	var best: HidingSpot = null
+	var bd := 2.0
+	for sp in spots:
+		var to: Vector3 = sp.global_position - global_position
+		to.y = 0.0
+		var d := to.length()
+		if d < bd and (d < 0.6 or rad_to_deg(fwd.angle_to(to.normalized())) < 60.0):
+			bd = d
+			best = sp
+	if best == null:
+		return ""
+	best.peek_open(0.9)
+	_creak.play()
+	for t in targets:
+		if _valid_target(t) and t.hidden_in == best:
+			player = t
+			can_see = true
+			_catch()
+			return "caught"
+	return "empty"
+
+
+func _denounce(pos: Vector3, spot) -> void:
+	if _teen_cool > 0.0:
+		return
+	_say("chase", true)
+	_teen_cool = 9.0
+	_yell_t = 2.2
+	suspicion = 0.0
+	_enter_wait()
+	wait_timer = 3.0
+	denounced.emit(pos, spot)
+
+
+## Alertée par quelqu'un d'autre (l'ado, le chien) : elle fonce voir.
+func alerted(pos: Vector3) -> void:
+	if not active or is_teen or controlled or state == S.CHASE:
+		return
+	suspicion = maxf(suspicion, 0.75)
+	time_since_heard = 0.0
+	_say("hear", true)
+	_investigate(pos)
 
 
 func _give_up() -> void:
@@ -545,7 +664,14 @@ func _new_patrol() -> void:
 
 ## Va vérifier une cachette (armoire, placard, dessous du lit).
 func check_hiding_spot(spot: HidingSpot, certain: bool) -> void:
-	if not active:
+	if not active or controlled:
+		return
+	if is_teen:
+		if certain and _teen_cool <= 0.0:
+			_say("check", true)
+			_teen_cool = 9.0
+			_yell_t = 2.0
+			denounced.emit(spot.exit_position(), spot)
 		return
 	check_spot = spot
 	_checked.append(spot)
@@ -594,7 +720,7 @@ func _finish_check() -> void:
 
 
 func hear(pos: Vector3, radius: float) -> void:
-	if not active:
+	if not active or controlled:
 		return
 	if _flat_dist(pos) > radius * hear_mult:
 		return
@@ -711,6 +837,16 @@ func _animate(delta: float) -> void:
 	var hs := Vector2(velocity.x, velocity.z).length()
 	var chasing := state == S.CHASE and active
 	rig.speed = hs
+	if is_teen:
+		_yell_t = maxf(0.0, _yell_t - delta)
+		rig.run_override = 0.0
+		rig.mode = "yell" if _yell_t > 0.0 else "phone"
+		rig.animate(delta)
+		if _bubble_timer > 0.0:
+			_bubble_timer -= delta
+			if _bubble_timer <= 0.0:
+				_bubble.visible = false
+		return
 	rig.run_override = 1.0 if chasing and hs > 1.0 else clampf((hs - 2.4) / 2.0, 0.0, 0.4)
 	if chasing:
 		rig.mode = "chase"
@@ -729,6 +865,8 @@ func _animate(delta: float) -> void:
 
 
 func _update_talk(delta: float) -> void:
+	if controlled:
+		return
 	if state == S.PATROL or state == S.WAIT:
 		idle_talk_timer -= delta
 		if idle_talk_timer <= 0.0:
@@ -739,7 +877,7 @@ func _update_talk(delta: float) -> void:
 func _say(kind: String, force: bool = false) -> void:
 	if not force and _bubble_timer > 0.6:
 		return
-	var lines: Dictionary = LINES_MIL if is_mother_in_law else LINES_WIFE
+	var lines: Dictionary = LINES_TEEN if is_teen else (LINES_MIL if is_mother_in_law else LINES_WIFE)
 	var arr: Array = lines[kind]
 	var text := str(arr.pick_random())
 	_bubble.text = text
@@ -754,6 +892,8 @@ func _say(kind: String, force: bool = false) -> void:
 
 ## Envoie la femme s'occuper de quelque chose (bébé qui pleure, réveil...). Renvoie false si elle est occupée à te chasser.
 func distract(pos: Vector3, look_at_pos: Vector3, duration: float, kind: String) -> bool:
+	if is_teen or controlled:
+		return false
 	if not active or state == S.CHASE or state == S.CHECK or state == S.CHECK_OPEN:
 		return false
 	if state == S.DISTRACT and distract_kind == "baby" and kind != "baby":

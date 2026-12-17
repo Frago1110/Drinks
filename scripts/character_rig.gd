@@ -8,7 +8,7 @@ signal footstep(pos: Vector3, strength: float)
 
 const HidingSpot = preload("res://scripts/hiding_spot.gd")
 
-enum K { DARON, WIFE, MIL }
+enum K { DARON, WIFE, MIL, TEEN }
 
 var kind: int = K.DARON
 var main_color := Color(0.2, 0.45, 0.85)
@@ -173,12 +173,13 @@ func _build() -> void:
 	var mil := kind == K.MIL
 	var wife := kind == K.WIFE
 	var daron := kind == K.DARON
+	var teen := kind == K.TEEN
 	var top := main_color
-	var legs_col := Color(0.24, 0.3, 0.48) if daron else skin
-	var shoe := Color(0.28, 0.2, 0.16) if daron else (Color(0.95, 0.6, 0.75) if wife else Color(0.4, 0.3, 0.35))
+	var legs_col := Color(0.24, 0.3, 0.48) if daron else (Color(0.3, 0.38, 0.6) if teen else skin)
+	var shoe := Color(0.28, 0.2, 0.16) if daron else (Color(0.95, 0.6, 0.75) if wife else (Color(0.97, 0.97, 0.97) if teen else Color(0.4, 0.3, 0.35)))
 	if daron and outfit.has("slippers"):
 		shoe = outfit["slippers"]
-	var hair := Color(0.3, 0.17, 0.1) if wife else (Color(0.86, 0.86, 0.9) if mil else Color(0.25, 0.17, 0.12))
+	var hair := Color(0.3, 0.17, 0.1) if wife else (Color(0.86, 0.86, 0.9) if mil else (Color(0.55, 0.32, 0.15) if teen else Color(0.25, 0.17, 0.12)))
 
 	_hip_h = 0.92 if daron else 0.9
 	var thigh_l := 0.42 if daron else 0.41
@@ -211,7 +212,9 @@ func _build() -> void:
 			_cyl(shin[i], leg_r * 0.75, leg_r * 0.75, 0.08, Vector3(0, -shin_l + 0.04, 0), Color(0.95, 0.95, 0.93), 7)
 
 	# jupe / robe (attachée au bassin)
-	if not daron:
+	if teen:
+		_cyl(hips, 0.17, 0.19, 0.18, Vector3(0, -0.02, 0), legs_col, 8, Vector3(1.05, 1, 0.85))
+	elif not daron:
 		_cyl(hips, 0.3 if wife else 0.29, 0.18, 0.5, Vector3(0, -0.12, 0), top, 9)
 		if wife:
 			_box(hips, Vector3(0.3, 0.44, 0.02), Vector3(0, -0.1, -0.26), Color(0.97, 0.95, 0.9), Vector3(0.12, 0, 0))
@@ -232,6 +235,10 @@ func _build() -> void:
 		_cyl(spine, 0.22, 0.2, 0.2, Vector3(0, 0.34, 0), top.lightened(0.06), 8, Vector3(1.05, 1, 0.78))
 		if wife:
 			_box(spine, Vector3(0.24, 0.2, 0.02), Vector3(0, 0.3, -0.16), Color(0.97, 0.95, 0.9))
+		elif teen:
+			# sweat à capuche : poche ventrale + capuche dans le dos
+			_box(spine, Vector3(0.22, 0.1, 0.02), Vector3(0, 0.1, -0.17), top.darkened(0.15))
+			_sph(spine, 0.14, Vector3(0, 0.42, 0.13), top.darkened(0.1), 7, Vector3(1.1, 0.7, 0.8))
 		else:
 			# gilet + collier de perles
 			for j in 7:
@@ -294,6 +301,11 @@ func _build() -> void:
 		_sph(head, hr * 1.08, Vector3(0, hc + 0.075, 0.01), capc, 9, Vector3(1.0, 0.72, 1.0))
 		_box(head, Vector3(hr * 1.2, 0.025, hr * 0.85), Vector3(0, hc + 0.07, -hr * 1.1), capc, Vector3(0.12, 0, 0))
 		_sph(head, 0.025, Vector3(0, hc + 0.075 + hr * 0.76, 0.01), Color(1, 1, 1), 5)
+	elif teen:
+		# queue de cheval + mèche
+		_sph(head, hr * 1.07, Vector3(0, hc + 0.035, 0.035), hair, 9, Vector3(1.0, 0.95, 1.0))
+		_sph(head, hr * 0.38, Vector3(0, hc + 0.02, hr * 1.1), hair, 6, Vector3(0.8, 1.6, 0.8))
+		_box(head, Vector3(hr * 1.5, 0.06, 0.05), Vector3(-hr * 0.15, hc + hr * 0.6, -hr * 0.85), hair, Vector3(0.3, 0, 0.25))
 	else:
 		# cheveux + chignon
 		_sph(head, hr * 1.07, Vector3(0, hc + 0.035, 0.035), hair, 9, Vector3(1.0, 0.95, 1.0))
@@ -346,6 +358,23 @@ func _build() -> void:
 		_cyl(pin, 0.04, 0.04, 0.38, Vector3.ZERO, Color(0.82, 0.62, 0.38), 8, Vector3.ONE, Vector3(PI * 0.5, 0, 0))
 		for sz in [-0.24, 0.24]:
 			_cyl(pin, 0.018, 0.018, 0.1, Vector3(0, 0, sz), Color(0.7, 0.5, 0.3), 6, Vector3.ONE, Vector3(PI * 0.5, 0, 0))
+	elif teen:
+		# smartphone, écran allumé
+		var ph := _joint(hand[1], Vector3(0, -0.07, -0.04), "phone")
+		_box(ph, Vector3(0.075, 0.15, 0.012), Vector3.ZERO, Color(0.1, 0.1, 0.12), Vector3(-0.6, 0, 0))
+		var scr := MeshInstance3D.new()
+		var q := QuadMesh.new()
+		q.size = Vector2(0.065, 0.13)
+		scr.mesh = q
+		var sm := StandardMaterial3D.new()
+		sm.albedo_color = Color(0.6, 0.85, 1.0)
+		sm.emission_enabled = true
+		sm.emission = Color(0.5, 0.8, 1.0)
+		sm.emission_energy_multiplier = 1.5
+		scr.material_override = sm
+		scr.rotation = Vector3(-0.6 + PI, 0, 0)
+		scr.position = Vector3(0, 0, -0.008)
+		ph.add_child(scr)
 	else:
 		var bag := _joint(hand[1], Vector3(0, -0.12, 0), "bag")
 		_box(bag, Vector3(0.24, 0.18, 0.08), Vector3(0, -0.04, 0), Color(0.28, 0.16, 0.1))
@@ -563,6 +592,16 @@ func animate(delta: float) -> void:
 			head_rot = Vector3(bend * 0.8, 0, sin(tt) * 0.08)
 			up_rot = [Vector3(1.0 + sin(tt) * 0.2, 0, -0.25), Vector3(1.0 - sin(tt) * 0.2, 0, 0.25)]
 			fo_rot = [Vector3(0.9, -0.6, 0), Vector3(0.9, 0.6, 0)]
+		"phone":
+			# ado scotchée à son téléphone (les jambes marchent normalement)
+			up_rot = [Vector3(0.55, 0, -0.15), Vector3(0.75, 0, 0.1)]
+			fo_rot = [Vector3(1.35, -0.5, 0), Vector3(1.25, 0.3, 0)]
+			head_rot.x = 0.4
+		"yell":
+			# elle crie pour dénoncer
+			up_rot = [Vector3(0.3, 0, -0.5), Vector3(2.4 + sin(_t * 14.0) * 0.3, 0, 0.3)]
+			fo_rot = [Vector3(0.4, 0, 0), Vector3(0.3, 0, 0)]
+			head_rot.x = -0.25
 		"scare":
 			var j := sin(_t * 40.0) * 0.04
 			spine_rot = Vector3(-0.3 + j, 0, j)
@@ -590,7 +629,7 @@ func animate(delta: float) -> void:
 	var mo := 1.0
 	if mode == "scare":
 		mo = 6.0
-	elif mode == "chase":
+	elif mode == "chase" or mode == "yell":
 		mo = 3.2 + sin(_t * 12.0) * 0.6
 	elif angry:
 		mo = 2.0

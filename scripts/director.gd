@@ -53,7 +53,7 @@ func setup(m, lv, pl, h) -> void:
 	_snd_bell = AudioStreamPlayer3D.new()
 	_snd_bell.stream = SFX.doorbell()
 	_snd_bell.unit_size = 12.0
-	_snd_bell.volume_db = 4.0
+	_snd_bell.volume_db = -3.0
 	add_child(_snd_bell)
 	_snd_phone = AudioStreamPlayer3D.new()
 	_snd_phone.stream = SFX.phone_ring()
@@ -61,16 +61,18 @@ func setup(m, lv, pl, h) -> void:
 	add_child(_snd_phone)
 	_snd_dog = AudioStreamPlayer.new()
 	_snd_dog.stream = SFX.dog_bark()
-	_snd_dog.volume_db = -6.0
+	_snd_dog.volume_db = -12.0
 	add_child(_snd_dog)
 	_snd_power = AudioStreamPlayer.new()
 	_snd_power.stream = SFX.power_down()
+	_snd_power.volume_db = -6.0
 	add_child(_snd_power)
 	_snd_special = AudioStreamPlayer.new()
+	_snd_special.volume_db = -6.0
 	add_child(_snd_special)
 	_snd_ach = AudioStreamPlayer.new()
 	_snd_ach.stream = SFX.achievement()
-	_snd_ach.volume_db = -3.0
+	_snd_ach.volume_db = -8.0
 	_snd_ach.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(_snd_ach)
 	flashlight = SpotLight3D.new()
@@ -163,6 +165,9 @@ func update(delta: float, host: bool) -> void:
 
 ## Démarre / arrête un événement (appelé chez tous les joueurs ; l'IA n'est gérée que par l'hôte).
 func apply_event(kind: String, on: bool, host: bool) -> void:
+	if kind == "denonce":
+		hud.flash_msg("Ta fille t'a dénoncé ! Ta femme arrive...", Color(1, 0.5, 0.4), 2.8)
+		return
 	if kind == "prolongations":
 		hud.flash_msg("PROLONGATIONS ! Une minute de rab... et elles accélèrent !", Color(1, 0.6, 0.3), 4.0)
 		level.set_tv_halftime(true, "PROLONGATIONS")
@@ -242,7 +247,7 @@ func _nearest_free_wife(pos: Vector3):
 	var best = null
 	var bd := INF
 	for w in main.wives:
-		if w.state == Wife.S.CHASE or not w.active:
+		if w.state == Wife.S.CHASE or not w.active or w.is_teen:
 			continue
 		var d: float = w.global_position.distance_to(pos)
 		if d < bd:

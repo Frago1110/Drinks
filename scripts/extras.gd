@@ -208,6 +208,9 @@ func _refresh_hud() -> void:
 func on_interact(o: Node) -> void:
 	if o == null or not is_instance_valid(o):
 		return
+	if o.has_method("pet"):
+		o.pet()
+		return
 	if o.has_method("steal"):
 		o.steal()
 		return

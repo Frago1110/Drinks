@@ -34,6 +34,7 @@ var _have_state := false
 var _model: Node3D
 var rig: Rig
 var _tag: Label3D
+var _talk_t := 0.0
 var _search := false
 
 
@@ -73,6 +74,11 @@ func _build_model() -> void:
 func _on_footstep(pos: Vector3, strength: float) -> void:
 	if sprinting and _model.visible:
 		FX.dust_puff(get_parent(), pos, strength)
+
+
+func set_talking(on: bool) -> void:
+	if on:
+		_talk_t = 0.35
 
 
 func set_display_name(n: String) -> void:
@@ -127,6 +133,9 @@ func _process(delta: float) -> void:
 	yaw = rotation.y
 	_model.visible = hidden_in == null
 	_tag.visible = alive and hidden_in == null
+	_talk_t = maxf(0.0, _talk_t - delta)
+	_tag.text = ("» " + display_name + " «") if _talk_t > 0.0 else display_name
+	_tag.modulate = Color(0.5, 1.0, 0.6) if _talk_t > 0.0 else Color(1, 0.9, 0.5)
 	var hs := Vector2(global_position.x - prev.x, global_position.z - prev.z).length() / maxf(delta, 0.001)
 	rig.speed = hs if hs > 0.15 else 0.0
 	rig.run_override = 1.0 if sprinting else 0.0

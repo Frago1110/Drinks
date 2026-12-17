@@ -73,9 +73,9 @@ func enter() -> void:
 	main.hud.visible = false
 	_layer.visible = true
 	_help.visible = true
-	_help.text = "MODE PHOTO — déplacer : %s %s %s %s · monter/descendre : %s / %s · zoom : molette · PHOTO : clic ou Entrée · cacher l'aide : H · quitter : %s" % [
+	_help.text = Lang.t("MODE PHOTO — déplacer : %s %s %s %s · monter/descendre : %s / %s · zoom : molette · PHOTO : clic ou Entrée · cacher l'aide : H · quitter : %s" % [
 		Settings.key_name("move_forward"), Settings.key_name("move_left"), Settings.key_name("move_back"), Settings.key_name("move_right"),
-		Settings.key_name("sprint"), Settings.key_name("crouch"), Settings.key_name("photo")]
+		Settings.key_name("sprint"), Settings.key_name("crouch"), Settings.key_name("photo")])
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -162,4 +162,4 @@ func _shoot() -> void:
 	var tw := create_tween()
 	tw.tween_property(_flash, "color:a", 0.0, 0.4)
 	_help.visible = true
-	_help.text = "Photo enregistrée : " + path + "   (%s pour quitter)" % Settings.key_name("photo")
+	_help.text = Lang.t("Photo enregistrée : %s") % path

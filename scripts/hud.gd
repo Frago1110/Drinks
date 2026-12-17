@@ -415,6 +415,28 @@ func _place(c: Control, al: float, at: float, ar: float, ab: float, l: float, t:
 	c.offset_bottom = b
 
 
+var _talk_label: Label
+
+
+func set_talking(on: bool) -> void:
+	if _talk_label == null:
+		if not on:
+			return
+		_talk_label = Label.new()
+		_talk_label.text = "● MICRO"
+		_talk_label.add_theme_font_size_override("font_size", 18)
+		_talk_label.add_theme_color_override("font_color", Color(0.5, 1.0, 0.6))
+		_talk_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+		_talk_label.add_theme_constant_override("outline_size", 5)
+		_talk_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+		_talk_label.offset_left = 20
+		_talk_label.offset_top = -150
+		_talk_label.offset_bottom = -126
+		_talk_label.offset_right = 200
+		root.add_child(_talk_label)
+	_talk_label.visible = on
+
+
 var _fps_label: Label
 var _fps_acc := 0.0
 var _fps_frames := 0
@@ -501,7 +523,7 @@ func red_flash() -> void:
 
 
 func set_round(r: int, score: int) -> void:
-	lbl_round.text = "Round %d   ·   %d pts" % [r, score]
+	lbl_round.text = Lang.t("Round %d   ·   %d pts" % [r, score])
 
 
 func set_lives(_n: int) -> void:
@@ -544,6 +566,7 @@ func set_beers(found: int, total: int) -> void:
 
 
 func set_prompt(text: String, progress: float) -> void:
+	text = Lang.t(text)
 	lbl_prompt.text = text
 	bar_search.visible = progress > 0.0
 	bar_search.value = progress
@@ -574,6 +597,7 @@ func set_alert(suspicion: float, chasing: bool) -> void:
 
 
 func flash_msg(text: String, color: Color = Color.WHITE, duration: float = 2.5) -> void:
+	text = Lang.t(text)
 	lbl_msg.text = text
 	lbl_msg.add_theme_color_override("font_color", color)
 	lbl_msg.modulate.a = 1.0
@@ -584,7 +608,7 @@ func subtitle(text: String) -> void:
 	if not Settings.subtitles:
 		return
 	lbl_sub.add_theme_font_size_override("font_size", int(22 * Settings.text_scale))
-	lbl_sub.text = text
+	lbl_sub.text = Lang.t(text)
 	lbl_sub.modulate.a = 1.0
 	_sub_timer = 3.0
 
@@ -596,14 +620,14 @@ func show_overlay(title: String, body: String, hint: String) -> void:
 ## Écran structuré : pastilles [icône, texte], lignes [icône, texte, couleur], texte libre, touches, consigne.
 func show_screen(title: String, chips: Array, lines: Array, body: String, keys: String, hint: String) -> void:
 	overlay.visible = true
-	ov_title.text = title
+	ov_title.text = Lang.t(title)
 	for c in ov_chips.get_children():
 		c.queue_free()
 	for c in ov_lines.get_children():
 		c.queue_free()
 	for ch in chips:
 		var h := _chip(ov_chips, str(ch[0]))
-		_label(h, 24, HORIZONTAL_ALIGNMENT_LEFT).text = str(ch[1])
+		_label(h, 24, HORIZONTAL_ALIGNMENT_LEFT).text = Lang.t(str(ch[1]))
 	ov_chips.visible = not chips.is_empty()
 	for ln in lines:
 		var row := HBoxContainer.new()
@@ -612,17 +636,17 @@ func show_screen(title: String, chips: Array, lines: Array, body: String, keys: 
 		ov_lines.add_child(row)
 		_icon(row, str(ln[0]), 30)
 		var l := _label(row, 20, HORIZONTAL_ALIGNMENT_LEFT)
-		l.text = str(ln[1])
+		l.text = Lang.t(str(ln[1]))
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if ln.size() > 2:
 			l.add_theme_color_override("font_color", ln[2])
 	ov_lines.visible = not lines.is_empty()
-	ov_body.text = body
+	ov_body.text = Lang.t(body)
 	ov_body.visible = body != ""
-	ov_keys.text = keys
+	ov_keys.text = Lang.t(keys)
 	ov_keys.visible = keys != ""
-	ov_hint.text = hint
+	ov_hint.text = Lang.t(hint)
 
 
 func hide_overlay() -> void:
@@ -632,7 +656,7 @@ func hide_overlay() -> void:
 
 func set_objective(text: String, done: bool) -> void:
 	obj_row.visible = text != ""
-	lbl_obj.text = text
+	lbl_obj.text = Lang.t(text)
 	lbl_obj.add_theme_color_override("font_color", Color(0.55, 1.0, 0.6) if done else Color(0.85, 0.9, 1.0))
 
 
@@ -681,9 +705,9 @@ func set_perk(name: String, frac: float, color: Color) -> void:
 func show_tutorial(icon: String, step: int, total: int, text: String, skip_hint: String) -> void:
 	tuto_panel.visible = true
 	tuto_icon.texture = Icons.get_icon(icon)
-	tuto_step.text = "DIDACTICIEL — étape %d / %d" % [step, total]
-	tuto_text.text = text
-	tuto_skip.text = skip_hint
+	tuto_step.text = Lang.t("DIDACTICIEL — étape %d / %d" % [step, total])
+	tuto_text.text = Lang.t(text)
+	tuto_skip.text = Lang.t(skip_hint)
 	tuto_panel.modulate = Color(1.4, 1.4, 1.2)
 	var tw := create_tween()
 	tw.tween_property(tuto_panel, "modulate", Color.WHITE, 0.5)
@@ -719,12 +743,12 @@ func toast(icon: String, title: String, text: String) -> void:
 	v.add_theme_constant_override("separation", 0)
 	hb.add_child(v)
 	var t := Label.new()
-	t.text = title
+	t.text = Lang.t(title)
 	t.add_theme_font_size_override("font_size", 20)
 	t.add_theme_color_override("font_color", Color(1.0, 0.85, 0.35))
 	v.add_child(t)
 	var d := Label.new()
-	d.text = text
+	d.text = Lang.t(text)
 	d.add_theme_font_size_override("font_size", 16)
 	d.add_theme_color_override("font_color", Color(0.9, 0.9, 0.95))
 	v.add_child(d)

@@ -6,7 +6,7 @@ signal changed
 
 const PATH := "user://settings.cfg"
 
-const ACTIONS: Array[String] = ["move_forward", "move_back", "move_left", "move_right", "look_left", "look_right", "look_up", "look_down", "sprint", "crouch", "interact", "hide", "use_item", "use_perk", "flashlight", "photo", "pause"]
+const ACTIONS: Array[String] = ["move_forward", "move_back", "move_left", "move_right", "look_left", "look_right", "look_up", "look_down", "sprint", "crouch", "interact", "hide", "use_item", "use_perk", "flashlight", "photo", "talk", "pause"]
 
 const LABELS := {
 	"move_forward": "Avancer",
@@ -25,6 +25,7 @@ const LABELS := {
 	"use_perk": "Activer un atout",
 	"flashlight": "Lampe torche",
 	"photo": "Mode photo",
+	"talk": "Parler (chat vocal)",
 	"pause": "Pause",
 }
 
@@ -46,6 +47,7 @@ const DEFAULTS := {
 	"use_perk": KEY_R,
 	"flashlight": KEY_L,
 	"photo": KEY_P,
+	"talk": KEY_V,
 	"pause": KEY_ESCAPE,
 }
 
@@ -73,8 +75,13 @@ var colorblind := false
 var subtitles := true
 var text_scale := 1.0
 var no_jumpscare := false
+var random_furniture := true
+var language := ""
+var voice_mode := 0   # 0 = appuyer pour parler, 1 = micro ouvert, 2 = désactivé
+var voice_volume := 1.0
 const FPS_CHOICES := [0, 60, 120, 144, 165, 180, 240, -1]
 const QUALITY_NAMES := ["Haute", "Moyenne", "Performance"]
+const VOICE_NAMES := ["Appuyer pour parler", "Micro ouvert", "Désactivé"]
 
 
 func _ready() -> void:
@@ -83,8 +90,10 @@ func _ready() -> void:
 	get_tree().node_added.connect(_route_audio)
 	load_settings()
 	apply_inputs()
-	apply_audio()
 	apply_video()
+	apply_audio(false)
+	var tw := create_tween()
+	tw.tween_method(func(v: float): AudioServer.set_bus_volume_db(0, linear_to_db(maxf(v, 0.0001))), 0.0, volume, 1.5)
 
 
 func load_settings() -> void:
@@ -113,6 +122,10 @@ func load_settings() -> void:
 	subtitles = bool(cf.get_value("access", "subtitles", true))
 	text_scale = float(cf.get_value("access", "text_scale", 1.0))
 	no_jumpscare = bool(cf.get_value("access", "no_jumpscare", false))
+	random_furniture = bool(cf.get_value("game", "random_furniture", true))
+	language = str(cf.get_value("game", "language", ""))
+	voice_mode = int(cf.get_value("audio", "voice_mode", 0))
+	voice_volume = float(cf.get_value("audio", "voice_volume", 1.0))
 	for a in ACTIONS:
 		bindings[a] = int(cf.get_value("keys", a, DEFAULTS[a]))
 
@@ -135,6 +148,10 @@ func save_settings() -> void:
 	cf.set_value("access", "subtitles", subtitles)
 	cf.set_value("access", "text_scale", text_scale)
 	cf.set_value("access", "no_jumpscare", no_jumpscare)
+	cf.set_value("game", "random_furniture", random_furniture)
+	cf.set_value("game", "language", language)
+	cf.set_value("audio", "voice_mode", voice_mode)
+	cf.set_value("audio", "voice_volume", voice_volume)
 	cf.set_value("audio", "volume", volume)
 	cf.set_value("online", "name", player_name)
 	cf.set_value("stats", "tutorial_done", tutorial_done)
@@ -221,6 +238,7 @@ func _add_gamepad() -> void:
 	_add_button("use_perk", JOY_BUTTON_Y)
 	_add_button("flashlight", JOY_BUTTON_DPAD_UP)
 	_add_button("photo", JOY_BUTTON_DPAD_DOWN)
+	_add_button("talk", JOY_BUTTON_LEFT_SHOULDER)
 	_add_button("pause", JOY_BUTTON_START)
 	_add_button("confirm", JOY_BUTTON_A)
 	_add_button("confirm", JOY_BUTTON_START)
@@ -254,8 +272,9 @@ func _add_key(a: String, physical: int) -> void:
 	InputMap.action_add_event(a, ev)
 
 
-func apply_audio() -> void:
-	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(volume, 0.0001)))
+func apply_audio(master: bool = true) -> void:
+	if master:
+		AudioServer.set_bus_volume_db(0, linear_to_db(maxf(volume, 0.0001)))
 	var fx := AudioServer.get_bus_index("Effets")
 	if fx >= 0:
 		AudioServer.set_bus_volume_db(fx, linear_to_db(maxf(sfx_volume, 0.0001)))
@@ -266,6 +285,14 @@ func apply_audio() -> void:
 
 ## Deux bus audio sous le principal : « Effets » (tout le jeu) et « Ambiance » (le match à la télé).
 func _make_buses() -> void:
+	# limiteur sur la sortie : plus aucun son ne peut « exploser » les oreilles
+	if AudioServer.get_bus_effect_count(0) == 0:
+		var lim := AudioEffectHardLimiter.new()
+		lim.ceiling_db = -1.5
+		lim.pre_gain_db = -2.0
+		AudioServer.add_bus_effect(0, lim)
+	# au lancement, le son monte en douceur
+	AudioServer.set_bus_volume_db(0, -60.0)
 	for nm in ["Effets", "Ambiance"]:
 		if AudioServer.get_bus_index(nm) < 0:
 			AudioServer.add_bus()

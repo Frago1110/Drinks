@@ -870,7 +870,7 @@ func _build_tv(pos: Vector3) -> void:
 func set_tv_halftime(on: bool, text: String = "MI-TEMPS\n1 - 1") -> void:
 	tv_halftime = on
 	tv_label.visible = on
-	tv_label.text = text
+	tv_label.text = Lang.t(text)
 	for p in tv_players:
 		p.visible = not on
 	tv_ball.visible = not on
@@ -2498,6 +2498,67 @@ func _mark_special(sp: HidingSpot) -> void:
 			sp.display_name = "la chasse d'eau"
 	if sp.special != "":
 		sp.search_time *= 1.6
+
+
+## Meubles placés en partie au hasard : on échange des meubles d'encombrement proche
+## (dans la même pièce, ou des rangements « passe-partout » entre pièces du même étage).
+var current_layout := -1
+var _orig_xf: Dictionary = {}
+const GENERIC := ["armoire", "commode", "étagère", "etagere", "cartons", "carton", "coffre", "classeur", "placard", "bibliothèque", "meuble", "panier", "caisse", "malle", "buffet", "vaisselier"]
+
+
+func shuffle_layout(layout_seed: int) -> void:
+	if layout_seed == current_layout:
+		return
+	current_layout = layout_seed
+	if _orig_xf.is_empty():
+		for sp in spots:
+			_orig_xf[sp] = sp.global_transform
+	for sp in spots:
+		sp.global_transform = _orig_xf[sp]
+	if layout_seed > 0:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = layout_seed
+		var movable: Array = []
+		for sp in spots:
+			var n := sp.display_name.to_lower()
+			if sp.special != "" or sp.size.x > 2.1 or n.contains("voiture") or n.contains("baignoire") or n.contains("lit") or n.contains("douche"):
+				continue
+			movable.append(sp)
+		_shuffle(movable, rng)
+		var used := {}
+		for a in movable:
+			if used.has(a):
+				continue
+			var cands: Array = []
+			for b in movable:
+				if b == a or used.has(b):
+					continue
+				if absf(a.size.x - b.size.x) > 0.25 or absf(a.size.z - b.size.z) > 0.22:
+					continue
+				if absf(_orig_xf[a].origin.y - _orig_xf[b].origin.y) > 0.5:
+					continue
+				if a.room == b.room or (_generic(a) and _generic(b)):
+					cands.append(b)
+			if cands.is_empty() or rng.randf() > 0.75:
+				continue
+			var b = cands[rng.randi() % cands.size()]
+			var ta: Transform3D = a.global_transform
+			a.global_transform = b.global_transform
+			b.global_transform = ta
+			used[a] = true
+			used[b] = true
+	for sp in spots:
+		sp.room = room_of(sp.global_position)
+	bake_nav()
+
+
+func _generic(sp) -> bool:
+	var n: String = sp.display_name.to_lower()
+	for g in GENERIC:
+		if n.contains(g):
+			return true
+	return false
 
 
 ## Position de la porte d'entrée (pour le livreur).
