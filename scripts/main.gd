@@ -2177,12 +2177,51 @@ func _at_wait(sec: float) -> void:
 	await get_tree().create_timer(sec, true, false, true).timeout
 
 
+## Vrai clic souris sur le bouton « Langue » des options.
+func _at_lang_click() -> void:
+	menu.show_options(false)
+	await _at_wait(0.4)
+	var btn: Button = null
+	for n in menu.options_panel.find_children("*", "Button", true, false):
+		var b := n as Button
+		if b.text == Lang.lang_name() or b.text == Lang.t(Lang.lang_name()):
+			btn = b
+			break
+	if btn == null:
+		_at("Bouton langue introuvable")
+		return
+	var pos := get_viewport().get_final_transform() * (btn.get_global_transform_with_canvas() * (btn.size * 0.5))
+	var mv := InputEventMouseMotion.new()
+	mv.position = pos
+	mv.global_position = pos
+	Input.parse_input_event(mv)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var hov := get_viewport().gui_get_hovered_control()
+	var before := Lang.lang
+	for pressed in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = pressed
+		e.position = pos
+		e.global_position = pos
+		Input.parse_input_event(e)
+		await get_tree().process_frame
+		await get_tree().process_frame
+	await _at_wait(0.3)
+	var chain := ""
+	var h: Node = hov
+	while h and h is Control:
+		chain += "%s(%s,f%d) < " % [h.get_class(), str((h as Control).get_global_rect()), (h as Control).mouse_filter]
+		h = h.get_parent()
+	_at("Clic options langue : %s -> %s / bouton=%s rect=%s / survol: %s" % [before, Lang.lang, btn.text, str(btn.get_global_rect()), chain])
+	menu.hide_all()
+
+
 func _autotest() -> void:
 	_at("Lang : " + Lang.lang)
-	menu._on_lang_pressed()
-	_at("Après clic langue : %s / bouton=%s / titre=%s" % [Lang.lang, menu._lang_btn.text, tr("JOUER (SOLO)")])
-	menu._on_lang_pressed()
-	_at("Après 2e clic : %s" % Lang.lang)
+	await _at_lang_click()
+	await _at_lang_click()
 	var old_lang := Lang.lang
 	Lang.lang = "en"
 	_at("EN1 " + Lang.t("Capsules : 0   ·   Succès : 0 / 16"))

@@ -30,6 +30,12 @@ func _ready() -> void:
 
 func set_lang(l: String, save := true) -> void:
 	lang = l
+	# La traduction anglaise n'est enregistrée qu'en anglais : sinon Godot s'en sert
+	# comme langue de secours et tout reste en anglais même en français.
+	if _tr:
+		TranslationServer.remove_translation(_tr)
+		if l == "en":
+			TranslationServer.add_translation(_tr)
 	TranslationServer.set_locale(l)
 	if save:
 		Settings.language = l
@@ -84,7 +90,6 @@ func _load_en() -> void:
 			var re := RegEx.new()
 			if re.compile("^" + pat + "$") == OK:
 				_templates.append([re, dst])
-	TranslationServer.add_translation(_tr)
 
 
 func _esc(s: String) -> String:
